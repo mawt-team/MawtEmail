@@ -1,0 +1,57 @@
+# MawtEmail Docker Compose 部署
+# 用法:
+#   1. cp .env.example .env 并按需修改
+#   2. 生成证书与 DKIM 密钥(见 deploy/README.md)放入 ./keys
+#   3. docker compose up -d(MAWT_DOMAIN 非空时自动创建主域)
+#   4. docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password '***' --admin
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mawtemail
+      POSTGRES_USER: ${POSTGRES_USER:-mawt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mawt} -d mawtemail"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mawtemail:
+    build: .
+    image: mawtemail:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "25:25"      # SMTP 收信(MX)
+      - "465:465"    # SMTPS 提交
+      - "587:587"    # SMTP 提交(STARTTLS)
+      - "993:993"    # IMAPS 隐式 TLS(需配置 TLS 证书)
+      - "52100:52100" # Webmail / REST API
+      - "52101:52101" # 健康检查
+      - "52102:52102" # 管理端控制台(独立域名反代,建议限内网/白名单)
+    environment:
+      MAWT_DATABASE_DSN: "postgres://${POSTGRES_USER:-mawt}:${POSTGRES_PASSWORD}@postgres:5432/mawtemail?sslmode=disable"
+      MAWT_DOMAIN: ${MAWT_DOMAIN:-example.com}
+      MAWT_SMTP_HOSTNAME: ${MAWT_SMTP_HOSTNAME:-mail.example.com}
+      MAWT_SMTP_IMAPS_ADDR: ":993"
+      MAWT_JWT_SECRET: ${MAWT_JWT_SECRET:?请在 .env 中设置 MAWT_JWT_SECRET}
+      MAWT_PUBLIC_URL: ${MAWT_PUBLIC_URL:-https://mail.example.com}
+      MAWT_DKIM_ENABLED: "true"
+      MAWT_DKIM_SELECTOR: ${MAWT_DKIM_SELECTOR:-mawtemail}
+      MAWT_DKIM_PRIVATE_KEY_FILE: "./keys/dkim.pem"
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./keys:/app/keys:ro
+      - maildata:/app/data/maildir
+      - logs:/app/logs
+
+volumes:
+  pgdata:
+  maildata:
+  logs:

@@ -1,0 +1,1241 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookUser, Plus, Trash2, Search, Upload, Download, Users, Check, Star, Pencil,
+  UserRound, Mail as MailIcon, RefreshCw, X, ChevronRight, ChevronDown, FolderOpen,
+  Phone, Building, MessageSquare, UserPlus, UserCheck, UserX,
+  AtSign, BellOff, BellRing, Megaphone, Pin, PinOff, PanelRightClose, PanelRightOpen,
+  MessageCircle, Eraser,
+} from "lucide-react";
+import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings } from "@/api/client";
+import { Button, Input, Select, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
+import { useAuthStore } from "@/store/auth";
+import { useI18n } from "@/i18n";
+
+interface Contact {
+  id: number;
+  email: string;
+  name: string;
+  phone: string;
+  company: string;
+  note: string;
+  birthday: string | null;
+  starred?: boolean;
+  updated_at?: string;
+}
+
+interface ContactGroup { id: number; name: string }
+
+// 往来邮件条目
+interface CorrMail {
+  id: number;
+  subject: string;
+  from_addr: string;
+  from_name: string;
+  snippet: string;
+  date: string;
+  folder: string;
+  unread?: boolean;
+}
+
+type ViewKey = string;
+
+function groupKey(c: Contact): string {
+  const s = (c.name || c.email || "?").trim();
+  const first = Array.from(s)[0] ?? "?";
+  const code = first.charCodeAt(0);
+  if (code >= 0x4e00 && code <= 0x9fff) return first;
+  return first.toUpperCase();
+}
+
+// Contacts — 对标网易邮箱大师通讯录: 左分组树(邮件群) + 中列表 + 右详情面板
+// 邮件群详情对标微信群聊:可折叠面板/成员网格/群公告/备注/本群昵称/免打扰/置顶/清空与删除群聊
+export default function Contacts({ onCompose, onCorrespondence }: {
+  onCompose?: (email: string) => void;
+  onCorrespondence?: (email: string) => void; // 查找聊天记录:跳转邮件模块往来视图
+}) {
+  const { t } = useI18n();
+  const [items, setItems] = useState<Contact[]>([]);
+  const [q, setQ] = useState("");
+  const [view, setView] = useState<ViewKey>("all");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editing, setEditing] = useState<Contact | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [company, setCompany] = useState("");
+  const [note, setNote] = useState("");
+  const [birthday, setBirthday] = useState("");
+  const [confirm, setConfirm] = useState<Contact | null>(null);
+  const [confirmBatch, setConfirmBatch] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  // 分组
+  const [groups, setGroups] = useState<ContactGroup[]>([]);
+  const [membersByGroup, setMembersByGroup] = useState<Map<number, Set<number>>>(new Map());
+  // 批量选择
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  // 编辑面板分组勾选
+  const [editGroups, setEditGroups] = useState<Set<number>>(new Set());
+  // 字母索引
+  const letterRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  // ---- 对标邮箱大师新增 ----
+  const [selId, setSelId] = useState<number | null>(null);       // 当前选中联系人
+  const [plusMenu, setPlusMenu] = useState(false);               // "+" 下拉菜单
+  const [newGroupOpen, setNewGroupOpen] = useState(false);       // 新建分组弹窗
+  const [newGroupName, setNewGroupName] = useState("");          // 新建分组名称
+  const [filterMenu, setFilterMenu] = useState(false);           // 中部筛选下拉
+  const [groupsExpanded, setGroupsExpanded] = useState(false);   // 左侧邮件群展开
+  // ---- 往来邮件 ----
+  const [corrOpen, setCorrOpen] = useState(false);               // 往来邮件弹窗
+  const [corrTab, setCorrTab] = useState<"all" | "received" | "sent">("all");
+  const [corrMails, setCorrMails] = useState<CorrMail[]>([]);
+  const [corrLoading, setCorrLoading] = useState(false);
+  // ---- 邮件群(创建/加入/审批,对标邮箱大师) ----
+  const [mailLists, setMailLists] = useState<MailList[]>([]);    // 我的邮件群(创建的+加入的)
+  const [selListId, setSelListId] = useState<number | null>(null); // 当前选中邮件群
+  const [listMembers, setListMembers] = useState<MailListMember[]>([]);  // 群成员
+  const [listRequests, setListRequests] = useState<MailListJoinRequest[]>([]); // 加入申请
+  const [listBusy, setListBusy] = useState(false);
+  const [createListOpen, setCreateListOpen] = useState(false);   // 创建邮件群弹窗
+  const [newListAddr, setNewListAddr] = useState("");            // 创建:群地址
+  const [newListName, setNewListName] = useState("");            // 创建:群名称
+  const [joinListOpen, setJoinListOpen] = useState(false);       // 加入邮件群弹窗
+  const [joinAddr, setJoinAddr] = useState("");                  // 加入:群地址
+  const [joinEmail, setJoinEmail] = useState("");                // 加入:我的邮箱
+  const [joinName, setJoinName] = useState("");                  // 加入:我的姓名
+  const [joinReason, setJoinReason] = useState("");              // 加入:理由
+  const [listConfirm, setListConfirm] = useState<{ title: string; message: string; fn: () => Promise<void> } | null>(null);
+  // ---- 群详情「微信群化」(对标微信群聊设置) ----
+  const [panelCollapsed, setPanelCollapsed] = useState(false);    // 右侧群详情栏折叠/展开
+  const [metaEdit, setMetaEdit] = useState<{ name: string; announcement: string } | null>(null); // 群主编辑群名+公告
+  const [noteEdit, setNoteEdit] = useState<{ note: string; nickname: string } | null>(null);      // 备注+本群昵称
+  const [addMemberOpen, setAddMemberOpen] = useState(false);      // 添加成员弹窗
+  const [addMemberAddr, setAddMemberAddr] = useState("");
+
+  // 加载与某联系人的往来邮件
+  const loadCorrespondence = useCallback(async (contactEmail: string) => {
+    setCorrLoading(true);
+    setCorrOpen(true);
+    setCorrTab("all");
+    try {
+      // 并行查询: 发件人=联系人 + 收件人=联系人
+      const [fromRes, toRes] = await Promise.all([
+        api.get<{ items: CorrMail[] }>(`/search?q=${encodeURIComponent(contactEmail)}&from=${encodeURIComponent(contactEmail)}&size=50`).catch(() => ({ items: [] })),
+        api.get<{ items: CorrMail[] }>(`/search?q=${encodeURIComponent(contactEmail)}&to=${encodeURIComponent(contactEmail)}&size=50`).catch(() => ({ items: [] })),
+      ]);
+      const fromMails = (fromRes?.items ?? []).map((m) => ({ ...m, folder: "inbox" }));
+      const toMails = (toRes?.items ?? []).map((m) => ({ ...m, folder: "sent" }));
+      // 合并去重
+      const seen = new Set<number>();
+      const all: CorrMail[] = [];
+      for (const m of [...fromMails, ...toMails]) { if (!seen.has(m.id)) { seen.add(m.id); all.push(m); } }
+      all.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      setCorrMails(all);
+    } catch { setCorrMails([]); }
+    setCorrLoading(false);
+  }, []);
+
+  // 创建联系人分组（不是邮件群）
+  async function createContactGroup() {
+    const name = newGroupName.trim();
+    if (!name) return;
+    try {
+      await api.post("/contact-groups", { name });
+      toast(t("contacts.contact_group_created"));
+      setNewGroupOpen(false);
+      setNewGroupName("");
+      const gs = await loadGroups();
+      await loadMemberships(gs);
+    } catch (e) { fail(e); }
+  }
+
+  const loadGroups = useCallback(async () => {
+    const r = await api.get<ContactGroup[]>("/contact-groups");
+    setGroups(r ?? []);
+    return r ?? [];
+  }, []);
+
+  const loadMemberships = useCallback(async (gs: ContactGroup[]) => {
+    const map = new Map<number, Set<number>>();
+    for (const g of gs) {
+      const r = await api.get<{ items: { contact_id: number }[] }>(`/contact-groups/${g.id}/members`);
+      map.set(g.id, new Set((r.items ?? []).map((m) => m.contact_id)));
+    }
+    setMembersByGroup(map);
+  }, []);
+
+  const load = useCallback(async () => {
+    const r = await api.get<{ items: Contact[] }>("/contacts?size=200");
+    setItems(r.items ?? []);
+  }, []);
+
+  // 加载我的邮件群(创建的 + 加入的)
+  const loadMailLists = useCallback(async () => {
+    const r = await api.get<MailList[]>("/mail-lists");
+    setMailLists(r ?? []);
+  }, []);
+
+  // 打开邮件群详情:加载成员列表,群主同时加载加入申请
+  const openListDetail = useCallback(async (l: MailList) => {
+    setSelListId(l.id);
+    setSelId(null);
+    setPanelOpen(false);
+    setListBusy(true);
+    try {
+      const [ms, rs] = await Promise.all([
+        api.get<MailListMember[]>(`/mail-lists/${l.id}/members`),
+        l.owner_id === meId
+          ? api.get<MailListJoinRequest[]>(`/mail-lists/${l.id}/requests`).catch(() => [])
+          : Promise.resolve([] as MailListJoinRequest[]),
+      ]);
+      setListMembers(ms ?? []);
+      setListRequests(rs ?? []);
+    } catch {
+      setListMembers([]);
+      setListRequests([]);
+    }
+    setListBusy(false);
+  }, []);
+
+  // 创建邮件群(地址须在本人所属域,与用户/别名不冲突)
+  async function createMailList() {
+    const addr = newListAddr.trim();
+    if (!addr) return;
+    try {
+      await api.post("/mail-lists", { address: addr, name: newListName.trim() });
+      toast(t("contacts.group_created"));
+      setCreateListOpen(false);
+      setNewListAddr("");
+      setNewListName("");
+      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  // 提交加入申请(群主审批后成为成员)
+  async function joinMailList() {
+    if (!joinAddr.trim() || !joinEmail.trim()) return;
+    try {
+      await api.post("/mail-lists/join", {
+        address: joinAddr.trim(),
+        email: joinEmail.trim(),
+        name: joinName.trim(),
+        reason: joinReason.trim(),
+      });
+      toast(t("contacts.join_submitted"));
+      setJoinListOpen(false);
+      setJoinAddr("");
+      setJoinReason("");
+    } catch (e) { fail(e); }
+  }
+
+  // 群主审批加入申请
+  async function reviewRequest(req: MailListJoinRequest, approve: boolean) {
+    if (selListId === null) return;
+    try {
+      await api.post(`/mail-lists/${selListId}/requests/${req.id}`, { action: approve ? "approve" : "reject" });
+      toast(approve ? t("contacts.approved") : t("contacts.rejected"));
+      const l = mailLists.find((x) => x.id === selListId);
+      if (l) await openListDetail(l);
+      await loadMailLists(); // 成员数可能变化
+    } catch (e) { fail(e); }
+  }
+
+  // 群主移除成员
+  async function removeMember(m: MailListMember) {
+    if (selListId === null) return;
+    try {
+      await api.del(`/mail-lists/${selListId}/members/${m.id}`);
+      const l = mailLists.find((x) => x.id === selListId);
+      if (l) await openListDetail(l);
+      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  // 群主保存群名/群公告
+  async function saveListMeta() {
+    if (selListId === null || !metaEdit) return;
+    try {
+      await api.patch(`/mail-lists/${selListId}`, { name: metaEdit.name.trim(), announcement: metaEdit.announcement.trim() });
+      toast(t("settings.saved"));
+      setMetaEdit(null);
+      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  // 保存我的备注与本群昵称
+  async function saveListNote() {
+    if (selListId === null || !noteEdit) return;
+    await saveListSettings({ note: noteEdit.note.trim(), nickname: noteEdit.nickname.trim() });
+    setNoteEdit(null);
+  }
+
+  // 手动添加成员(群主/群员均可,对标微信群聊邀请入群)
+  async function addMember() {
+    if (selListId === null || !addMemberAddr.trim()) return;
+    try {
+      await api.post(`/mail-lists/${selListId}/members`, { address: addMemberAddr.trim() });
+      toast(t("contacts.member_added"));
+      setAddMemberOpen(false);
+      setAddMemberAddr("");
+      const l = mailLists.find((x) => x.id === selListId);
+      if (l) await openListDetail(l);
+      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  // 保存本群个性化设置(备注/昵称/免打扰/置顶/显示成员昵称),并同步本地列表状态
+  async function saveListSettings(patch: Partial<MailListSettings>) {
+    if (selListId === null) return;
+    const cur = {
+      list_id: selListId, user_id: meId,
+      note: selList?.note ?? "", nickname: selList?.nickname ?? "",
+      mute: selList?.mute ?? false, pinned: selList?.pinned ?? false,
+      show_nickname: selList?.show_nickname ?? false, hidden: false,
+    };
+    try {
+      await api.put(`/mail-lists/${selListId}/settings`, { ...cur, ...patch });
+      setMailLists((prev) => prev.map((l) => (l.id === selListId ? { ...l, ...patch } : l)));
+      toast(t("settings.saved"));
+    } catch (e) { fail(e); }
+  }
+
+  // 清空聊天记录(仅清除自己的群邮件,移入垃圾箱)
+  async function clearChat() {
+    if (selListId === null) return;
+    try {
+      const r = await api.post<{ cleared: number }>(`/mail-lists/${selListId}/clear`, {});
+      toast(t("contacts.chat_cleared").replace("{n}", String(r.cleared ?? 0)));
+    } catch (e) { fail(e); }
+  }
+
+  // 删除群聊:成员=退出群+清空记录;群主=解散群+清空记录
+  async function deleteChat() {
+    if (selListId === null) return;
+    try {
+      await api.del(`/mail-lists/${selListId}/chat`);
+      toast(isListOwner ? t("contacts.group_deleted") : t("contacts.group_left"));
+      setSelListId(null);
+      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  useEffect(() => {
+    (async () => {
+      const gs = await loadGroups();
+      await loadMemberships(gs);
+      await load();
+      await loadMailLists();
+    })().catch(() => toast(t("contacts.load_err")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 默认选中第一个联系人，使右侧详情面板直接展示(邮件群视图下不自动选中,避免挤掉群详情面板)
+  useEffect(() => {
+    if (selId === null && selListId === null && items.length > 0) {
+      setSelId(items[0].id);
+    }
+  }, [items, selId, selListId]);
+
+  // 切换到具体分组时自动展开左侧邮件群
+  useEffect(() => {
+    if (view.startsWith("g") || view === "ungrouped") setGroupsExpanded(true);
+  }, [view]);
+
+  // 切换联系人视图(全部/分组/未分组)时清除邮件群选中,让中间列表与右侧面板跟随视图
+  function switchView(v: ViewKey) {
+    setView(v);
+    setSelListId(null);
+  }
+
+  function fail(e: unknown) { toast(e instanceof Error ? e.message : t("settings.save_failed")); }
+
+  function startEdit(c?: Contact) {
+    setEditing(c ?? null);
+    setEmail(c?.email ?? "");
+    setName(c?.name ?? "");
+    setPhone(c?.phone ?? "");
+    setCompany(c?.company ?? "");
+    setNote(c?.note ?? "");
+    setBirthday(c?.birthday ? c.birthday.slice(0, 10) : "");
+    const own = new Set<number>();
+    if (c) for (const [gid, set] of membersByGroup) if (set.has(c.id)) own.add(gid);
+    setEditGroups(own);
+    setPanelOpen(true);
+  }
+
+  // 选中联系人 → 显示右侧详情
+  const viewContact = useCallback((c: Contact) => {
+    setSelId(c.id);
+  }, []);
+
+  async function save() {
+    try {
+      const body = { email, name, phone, company, note, birthday: birthday || null };
+      const saved = editing
+        ? await api.put<Contact>(`/contacts/${editing.id}`, body)
+        : await api.post<Contact>("/contacts", body);
+      for (const g of groups) {
+        const was = membersByGroup.get(g.id)?.has(saved.id) ?? false;
+        const now = editGroups.has(g.id);
+        if (was === now) continue;
+        if (now) await api.post(`/contact-groups/${g.id}/members`, { contact_id: saved.id });
+        else await api.del(`/contact-groups/${g.id}/members/${saved.id}`);
+      }
+      setPanelOpen(false);
+      await loadMemberships(groups);
+      await load();
+      toast(t("settings.saved"));
+    } catch (e) { fail(e); }
+  }
+
+  async function toggleStar(c: Contact) {
+    try {
+      await api.post(`/contacts/${c.id}/star`, { starred: !c.starred });
+      setItems((prev) => prev.map((x) => (x.id === c.id ? { ...x, starred: !c.starred } : x)));
+    } catch (e) { fail(e); }
+  }
+
+  async function batchDelete() {
+    try {
+      await api.post("/contacts/batch-delete", { ids: [...selected] });
+      setSelected(new Set());
+      await load();
+    } catch (e) { fail(e); }
+  }
+
+  async function exportVCF() {
+    try {
+      const token = useAuthStore.getState().token;
+      const resp = await fetch("/api/v1/contacts/export", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!resp.ok) { toast(t("contacts.export_failed")); return; }
+      const url = URL.createObjectURL(await resp.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = "contacts.vcf"; link.click();
+      URL.revokeObjectURL(url);
+    } catch { toast(t("contacts.export_failed")); }
+  }
+
+  async function importVCF(file: File) {
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const r = await api.postForm<{ imported: number; skipped: number }>("/contacts/import", form);
+      await load();
+      toast(t("contacts.import_done").replace("{imported}", String(r.imported)).replace("{skipped}", String(r.skipped)));
+    } catch (e) { fail(e); }
+  }
+
+  const visible = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    let list = items;
+    if (view === "starred") list = list.filter((c) => c.starred);
+    else if (view === "recent") list = [...list].sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")).slice(0, 20);
+    else if (view === "ungrouped") {
+      const inAny = new Set<number>();
+      for (const s of membersByGroup.values()) for (const id of s) inAny.add(id);
+      list = list.filter((c) => !inAny.has(c.id));
+    } else if (view.startsWith("g")) {
+      const set = membersByGroup.get(Number(view.slice(1))) ?? new Set<number>();
+      list = list.filter((c) => set.has(c.id));
+    }
+    if (kw) list = list.filter((c) => c.email.toLowerCase().includes(kw) || (c.name || "").toLowerCase().includes(kw) || (c.company || "").toLowerCase().includes(kw));
+    return list;
+  }, [items, view, q, membersByGroup]);
+
+  const letterGroups = useMemo(() => {
+    if (view === "recent") return [{ key: "", list: visible }];
+    const out: { key: string; list: Contact[] }[] = [];
+    for (const c of visible) {
+      const k = groupKey(c);
+      const g = out.find((x) => x.key === k);
+      if (g) g.list.push(c); else out.push({ key: k, list: [c] });
+    }
+    out.sort((a, b) => a.key.localeCompare(b.key, "zh-CN"));
+    return out;
+  }, [visible, view]);
+
+  const selContact = useMemo(() => items.find((c) => c.id === selId) ?? null, [items, selId]);
+
+  const userEmail = useAuthStore.getState().user?.email || "";
+  const meId = useAuthStore.getState().user?.id ?? 0;
+  const userDisplayName = useAuthStore.getState().user?.display_name || "";
+
+  // 当前选中的邮件群与我的角色
+  const selList = useMemo(() => mailLists.find((l) => l.id === selListId) ?? null, [mailLists, selListId]);
+  const isListOwner = selList ? selList.owner_id === meId : false;
+
+  const viewLabel = useMemo(() => {
+    if (view === "all") return t("contacts.account_all");
+    if (view === "starred") return t("contacts.starred");
+    if (view === "recent") return t("contacts.recent");
+    if (view === "ungrouped") return t("contacts.ungrouped");
+    if (view.startsWith("g")) {
+      const g = groups.find((x) => x.id === Number(view.slice(1)));
+      return g?.name || t("contacts.account_all");
+    }
+    return t("contacts.account_all");
+  }, [view, groups, t]);
+
+  const assignedGroupNames = useMemo(() => {
+    if (!selContact) return "";
+    const names: string[] = [];
+    for (const [gid, set] of membersByGroup) {
+      if (set.has(selContact.id)) {
+        const g = groups.find((x) => x.id === gid);
+        if (g) names.push(g.name);
+      }
+    }
+    return names.join(", ");
+  }, [selContact, groups, membersByGroup]);
+
+  return (
+    <div className="flex h-full">
+      {/* ===== 左: 窄侧边栏 (对标邮箱大师图三) ===== */}
+      <div className="flex w-52 shrink-0 flex-col border-r border-ink-700 bg-ink-900">
+        {/* 顶部: + 刷新 */}
+        <div className="relative flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 px-3">
+          <button onClick={() => setPlusMenu((v) => !v)} title={t("contacts.add")} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><Plus className="size-4" /></button>
+          <button onClick={() => { load(); loadGroups().then(loadMemberships); }} title={t("common.refresh")} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><RefreshCw className="size-3.5" /></button>
+
+          {/* + 下拉菜单 */}
+          {plusMenu && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setPlusMenu(false)} />
+              <div className="absolute left-2 top-9 z-40 w-40 rounded-lg border border-ink-700 bg-ink-900 py-1 shadow-lg">
+                <button onClick={() => { setPlusMenu(false); startEdit(); }} className="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <UserRound className="size-3.5" />{t("contacts.new_contact")}
+                </button>
+                <button onClick={() => { setPlusMenu(false); setNewGroupName(""); setNewGroupOpen(true); }} className="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <Users className="size-3.5" />{t("contacts.new_group")}
+                </button>
+                <button onClick={() => { setPlusMenu(false); setNewListAddr(""); setNewListName(""); setCreateListOpen(true); }} className="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <UserPlus className="size-3.5" />{t("contacts.create_group")}
+                </button>
+                <button onClick={() => { setPlusMenu(false); setJoinAddr(""); setJoinEmail(userEmail); setJoinName(userDisplayName); setJoinReason(""); setJoinListOpen(true); }} className="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <UserCheck className="size-3.5" />{t("contacts.join_group")}
+                </button>
+                <button onClick={() => { setPlusMenu(false); fileRef.current?.click(); }} className="flex w-full items-center justify-between px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <span className="flex items-center gap-2"><Upload className="size-3.5" />{t("contacts.import")}</span>
+                  <ChevronRight className="size-3 text-ink-500" />
+                </button>
+                <button onClick={() => { setPlusMenu(false); void exportVCF(); }} className="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer">
+                  <Download className="size-3.5" />{t("contacts.export")}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {/* 搜索 */}
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-400" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("contacts.search")} className="py-1.5 pl-8 text-xs" />
+          </div>
+
+          {/* 邮件群 — 可展开:我的邮件群 + 联系人分组 */}
+          <div className="space-y-0.5">
+            <div className="flex items-center">
+              <button onClick={() => setGroupsExpanded((v) => !v)}
+                className={cn("flex min-w-0 flex-1 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer", groupsExpanded ? "bg-ink-800 text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                <ChevronRight className={cn("size-3.5 shrink-0 text-ink-400 transition-transform", groupsExpanded && "rotate-90")} />
+                <span className="flex-1 truncate text-left">{t("contacts.groups_title")}</span>
+              </button>
+              <button onClick={() => { setCreateListOpen(true); }} title={t("contacts.create_group")}
+                className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><Plus className="size-3.5" /></button>
+              <button onClick={() => { setJoinAddr(""); setJoinEmail(userEmail); setJoinName(userDisplayName); setJoinReason(""); setJoinListOpen(true); }} title={t("contacts.join_group")}
+                className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><UserPlus className="size-3.5" /></button>
+            </div>
+            {groupsExpanded && (
+              <div className="space-y-0.5 pl-6">
+                {/* 我的邮件群(真实群地址,成员可收发群邮件) */}
+                {mailLists.length > 0 && (
+                  <>
+                    <div className="px-2 pt-1 text-[10px] font-medium text-ink-500">{t("contacts.my_groups")}</div>
+                    {mailLists.map((l) => (
+                      <button key={l.id} onClick={() => void openListDetail(l)}
+                        className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
+                          selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                        <Users className="size-3 text-ink-400" />
+                        <span className="flex-1 truncate text-left">{l.note || l.nickname || l.name || l.address}</span>
+                        {l.pinned && <Pin className="size-3 shrink-0 text-accent-400" />}
+                        {l.mute && <BellOff className="size-3 shrink-0 text-ink-500" />}
+                        <span className="text-[10px] text-ink-500">{l.member_count ?? 0}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {/* 联系人分组(本地整理,非真实群地址) */}
+                {groups.length > 0 && (
+                  <>
+                    <div className="px-2 pt-1 text-[10px] font-medium text-ink-500">{t("contacts.field_group")}</div>
+                    {groups.map((g) => (
+                      <button key={g.id} onClick={() => switchView(`g${g.id}`)}
+                        className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
+                          view === `g${g.id}` ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                        <Users className="size-3 text-ink-400" />
+                        <span className="flex-1 truncate text-left">{g.name}</span>
+                        <span className="text-[10px] text-ink-500">{membersByGroup.get(g.id)?.size ?? 0}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                <button onClick={() => switchView("ungrouped")}
+                  className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
+                    view === "ungrouped" ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                  <Users className="size-3 text-ink-400" />
+                  <span className="flex-1 truncate text-left">{t("contacts.ungrouped")}</span>
+                </button>
+                {mailLists.length === 0 && groups.length === 0 && (
+                  <div className="px-2 py-1 text-[10px] text-ink-500">{t("contacts.groups_empty")}</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 所有联系人 */}
+          <button onClick={() => switchView("all")}
+            className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer",
+              view === "all" ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+            <Users className="size-3.5 text-ink-400" />
+            <span className="flex-1 truncate text-left">{t("contacts.all_contacts")}</span>
+            <span className="text-[10px] text-ink-500">{items.length}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ===== 中: 筛选 + 列表 ===== */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {selList ? (
+          <>
+            {/* 邮件群标题栏:群名 + 成员数(备注/昵称优先) */}
+            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-ink-700 bg-ink-900 px-4">
+              <span className="min-w-0 truncate text-xs font-medium text-ink-100">{selList.note || selList.nickname || selList.name || selList.address}</span>
+              <span className="shrink-0 rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-ink-300">
+                {t("contacts.member_count").replace("{n}", String(listMembers.length))}
+              </span>
+              <div className="flex-1" />
+              {listBusy && <span className="text-[11px] text-ink-500">{t("common.loading")}</span>}
+            </div>
+          </>
+        ) : (
+          <>
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-ink-700 bg-ink-900 px-4">
+          <div className="relative">
+            <button onClick={() => setFilterMenu((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-1 text-xs text-ink-200 hover:bg-ink-850 cursor-pointer">
+              {viewLabel}
+              <ChevronDown className="size-3 text-ink-500" />
+            </button>
+            {filterMenu && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setFilterMenu(false)} />
+                <div className="absolute left-0 top-full z-40 mt-1 w-32 rounded-lg border border-ink-700 bg-ink-900 py-1 shadow-lg">
+                  {[
+                    { key: "all", label: t("contacts.all") },
+                    { key: "starred", label: t("contacts.starred") },
+                    { key: "recent", label: t("contacts.recent") },
+                    { key: "ungrouped", label: t("contacts.ungrouped") },
+                  ].map((f) => (
+                    <button key={f.key} onClick={() => { switchView(f.key); setFilterMenu(false); }}
+                      className={cn("flex w-full items-center px-3 py-2 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer", view === f.key && "font-medium text-ink-100")}>
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="flex-1" />
+          {selected.size > 0 && (
+            <>
+              <span className="text-[11px] text-ink-400">{t("contacts.selected").replace("{n}", String(selected.size))}</span>
+              <Button variant="outline" size="sm" onClick={() => setConfirmBatch(true)}><Trash2 className="size-3.5" /> {t("contacts.batch_delete")}</Button>
+            </>
+          )}
+          <input ref={fileRef} type="file" accept=".vcf,text/vcard" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void importVCF(f); e.target.value = ""; }} />
+          </div>
+          </>
+        )}
+
+        {selList ? (
+          <div className="relative flex min-h-0 flex-1">
+            <div className="flex-1 overflow-y-auto p-5">
+              {listBusy ? (
+                <div className="flex h-full items-center justify-center text-xs text-ink-500">{t("common.loading")}</div>
+              ) : listMembers.length === 0 ? (
+                <EmptyState icon={<Users className="size-10" />} title={t("contacts.members_empty")} />
+              ) : (
+                <div className="space-y-1">
+                  {listMembers.map((m) => (
+                    <div key={m.id} className="group flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-900 px-4 py-2.5 transition-colors hover:bg-ink-850">
+                      <Avatar name={m.address} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium text-ink-100">{m.address}</div>
+                      </div>
+                      {m.address === userEmail && (
+                        <span className="shrink-0 rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-ink-300">{t("contacts.member_role")}</span>
+                      )}
+                      {onCompose && (
+                        <button onClick={() => onCompose(m.address)} title={t("contacts.compose")}
+                          className="rounded p-1 text-ink-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink-100 cursor-pointer">
+                          <MailIcon className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex min-h-0 flex-1">
+            <div className="flex-1 overflow-y-auto p-5">
+            {visible.length === 0 ? (
+              <EmptyState icon={<BookUser className="size-10" />} title={t("contacts.empty")} />
+            ) : (
+              <div className="space-y-4">
+                {letterGroups.map((lg) => (
+                  <div key={lg.key || "__all"} ref={(el) => { letterRefs.current[lg.key] = el; }}>
+                    {lg.key && <div className="mb-1.5 text-[11px] font-medium text-ink-400">{lg.key}</div>}
+                    <div className="space-y-1">
+                      {lg.list.map((c) => (
+                        <div key={c.id} onClick={() => viewContact(c)}
+                          className={cn("group flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-2.5 transition-colors",
+                            selId === c.id ? "border-accent-500/50 bg-accent-500/10" : "border-ink-700 bg-ink-900 hover:bg-ink-850")}>
+                          <button onClick={(e) => { e.stopPropagation(); setSelected((prev) => { const n = new Set(prev); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; }); }}
+                            className={cn("flex size-4 shrink-0 items-center justify-center rounded border transition-all cursor-pointer",
+                              selected.has(c.id) ? "border-accent-500 bg-accent-500 text-on-accent opacity-100" : "border-ink-600 text-transparent hover:border-accent-500 opacity-0 group-hover:opacity-100")}>
+                            <Check className="size-3" />
+                          </button>
+                          <Avatar name={c.name || c.email} size={32} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium text-ink-100">{c.name || c.email}</div>
+                            <div className="truncate text-xs text-ink-400">
+                              {c.email}{c.company ? ` · ${c.company}` : ""}{c.phone ? ` · ${c.phone}` : ""}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button onClick={(e) => { e.stopPropagation(); void toggleStar(c); }}
+                              className={cn("rounded p-1 cursor-pointer", c.starred ? "text-accent-400" : "text-ink-400 hover:text-ink-100")}><Star className="size-3.5" /></button>
+                            {onCompose && <button onClick={(e) => { e.stopPropagation(); onCompose(c.email); }} className="rounded p-1 text-ink-400 hover:text-ink-100 cursor-pointer"><MailIcon className="size-3.5" /></button>}
+                            <button onClick={(e) => { e.stopPropagation(); startEdit(c); }} className="rounded p-1 text-ink-400 hover:text-ink-100 cursor-pointer"><Pencil className="size-3.5" /></button>
+                            <button onClick={(e) => { e.stopPropagation(); setConfirm(c); }} className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"><Trash2 className="size-3.5" /></button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+            {letterGroups.length > 1 && (
+              <div className="flex w-5 shrink-0 flex-col items-center gap-0.5 overflow-y-auto py-5">
+                {letterGroups.map((lg) => (
+                  <button key={lg.key} onClick={() => letterRefs.current[lg.key]?.scrollIntoView({ behavior: "smooth", block: "start" })} className="text-[10px] text-ink-400 hover:text-ink-100 cursor-pointer">{lg.key}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ===== 右: 联系人详情面板 (对标邮箱大师) ===== */}
+      {selContact && !selList && !panelOpen && (
+        <div className="flex w-[360px] shrink-0 flex-col border-l border-ink-700 bg-ink-900">
+          {/* 操作栏: 写邮件 / 添加到 / 往来邮件 / 删除 */}
+          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 px-3">
+            {onCompose && <button onClick={() => onCompose(selContact.email)} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer"><MailIcon className="size-3.5" />{t("contacts.compose")}</button>}
+            <button onClick={() => startEdit(selContact)} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer"><Plus className="size-3.5" />{t("contacts.add_to")}</button>
+            <button onClick={() => void loadCorrespondence(selContact.email)} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-800 cursor-pointer"><FolderOpen className="size-3.5" />{t("contacts.correspondence")}</button>
+            <div className="flex-1" />
+            <button onClick={() => setConfirm(selContact)} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-danger hover:bg-ink-800 cursor-pointer"><Trash2 className="size-3.5" />{t("contacts.delete")}</button>
+          </div>
+          {/* 头像 + 姓名/邮箱 */}
+          <div className="flex flex-col items-center gap-2 py-6">
+            <Avatar name={selContact.name || selContact.email} size={64} />
+            <div className="text-[17px] font-semibold text-ink-100">{selContact.name || selContact.email}</div>
+            <div className="text-xs text-ink-400">{selContact.email}</div>
+          </div>
+          {/* 可编辑字段 */}
+          <div className="flex-1 space-y-0 overflow-y-auto px-5 pb-5">
+            <DetailRow icon={<MailIcon className="size-3.5" />} label={t("contacts.field_email")} value={selContact.email} onChange={() => startEdit(selContact)} />
+            <DetailRow icon={<Phone className="size-3.5" />} label={t("contacts.field_phone")} placeholder={t("contacts.ph_phone")} value={selContact.phone} onChange={() => startEdit(selContact)} />
+            <DetailRow icon={<Users className="size-3.5" />} label={t("contacts.field_group")} placeholder={t("contacts.ph_group")} value={assignedGroupNames} onChange={() => startEdit(selContact)} />
+            <DetailRow icon={<Building className="size-3.5" />} label={t("contacts.field_company")} placeholder={t("contacts.ph_company")} value={selContact.company} onChange={() => startEdit(selContact)} />
+            <DetailRow icon={<MessageSquare className="size-3.5" />} label={t("contacts.field_note")} placeholder={t("contacts.ph_note")} value={selContact.note} onChange={() => startEdit(selContact)} />
+            <DetailRow icon={<UserRound className="size-3.5" />} label={t("contacts.field_owner")} value={userEmail} onChange={() => {}} />
+          </div>
+        </div>
+      )}
+
+      {/* ===== 邮件群详情面板 (对标微信群聊:可折叠/成员网格/公告/备注/昵称/免打扰/置顶/清空/删除) ===== */}
+      {selList && !panelOpen && (
+        panelCollapsed ? (
+          /* 折叠态:窄条只保留展开按钮,点击恢复 */
+          <div className="flex w-10 shrink-0 flex-col items-center border-l border-ink-700 bg-ink-900 py-2">
+            <button onClick={() => setPanelCollapsed(false)} title={t("contacts.panel_expand")}
+              className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
+              <PanelRightOpen className="size-4" />
+            </button>
+          </div>
+        ) : (
+        <div className="flex w-[340px] shrink-0 flex-col border-l border-ink-700 bg-ink-900">
+          {/* 操作栏:面板折叠 + 加入申请/解散 */}
+          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 px-3">
+            <span className="text-xs font-medium text-ink-200">{t("contacts.group_detail")}</span>
+            <div className="flex-1" />
+            {isListOwner && listRequests.filter((x) => x.status === "pending").length > 0 && (
+              <span className="flex items-center gap-1 text-[10px] text-accent-400">
+                <UserPlus className="size-3" />{listRequests.filter((x) => x.status === "pending").length}
+              </span>
+            )}
+            <button onClick={() => setPanelCollapsed(true)} title={t("contacts.panel_collapse")}
+              className="rounded-lg p-1 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
+              <PanelRightClose className="size-4" />
+            </button>
+          </div>
+          {/* 群头像 + 名称/地址 + 角色徽标 */}
+          <div className="flex flex-col items-center gap-2 py-5">
+            <div className="flex size-14 items-center justify-center rounded-full bg-ink-800 text-ink-400"><Users className="size-7" /></div>
+            <div className="text-[16px] font-semibold text-ink-100">{selList.note || selList.nickname || selList.name || selList.address}</div>
+            <div className="text-xs text-ink-400">{selList.address}</div>
+            <div className="flex items-center gap-1.5">
+              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", isListOwner ? "bg-accent-500/15 text-accent-400" : "bg-ink-800 text-ink-300")}>
+                {isListOwner ? t("contacts.owner_role") : t("contacts.member_role")}
+              </span>
+              <span className="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-ink-300">
+                {t("contacts.member_count").replace("{n}", String(listMembers.length))}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-5 overflow-y-auto px-4 pb-5">
+            {/* 群公告(群主可编辑) */}
+            <div>
+              <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-ink-400">
+                <Megaphone className="size-3" />{t("contacts.announcement")}
+                {isListOwner && (
+                  <button onClick={() => setMetaEdit({ name: selList.name, announcement: selList.announcement })}
+                    className="ml-auto text-[10px] text-accent-400 hover:text-accent-300 cursor-pointer">{t("common.edit")}</button>
+                )}
+              </div>
+              {selList.announcement ? (
+                <div className="rounded-lg border border-ink-800 bg-ink-950 px-3 py-2 text-[11px] leading-relaxed text-ink-300 whitespace-pre-wrap">{selList.announcement}</div>
+              ) : (
+                <div className="rounded-lg border border-ink-800 py-3 text-center text-[11px] text-ink-500">
+                  {isListOwner ? t("contacts.announcement_empty_owner") : t("contacts.announcement_empty")}
+                </div>
+              )}
+            </div>
+
+            {/* 群成员网格(上方区域;显示昵称受「显示群成员昵称」开关控制) */}
+            <div>
+              <div className="mb-1.5 text-[11px] font-medium text-ink-400">{t("contacts.group_members")}</div>
+              {listBusy ? (
+                <div className="py-4 text-center text-[11px] text-ink-500">{t("common.loading")}</div>
+              ) : (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {listMembers.map((m) => {
+                    const shown = selList.show_nickname && m.nickname ? m.nickname : m.address;
+                    return (
+                      <div key={m.id} className="group relative flex flex-col items-center gap-1 rounded-lg p-1.5 hover:bg-ink-850">
+                        <Avatar name={m.nickname || m.address} size={36} />
+                        <div className="w-full truncate text-center text-[10px] leading-tight text-ink-300" title={m.address}>{shown}</div>
+                        {m.address === userEmail && (
+                          <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-accent-500 text-[8px] font-bold text-on-accent">我</span>
+                        )}
+                        {isListOwner && m.address !== userEmail && (
+                          <button onClick={() => setListConfirm({ title: t("contacts.member_remove_confirm"), message: t("common.confirm_delete"), fn: () => removeMember(m) })}
+                            className="absolute right-0.5 top-0.5 hidden size-3.5 items-center justify-center rounded-full bg-danger text-on-accent group-hover:flex cursor-pointer" title={t("contacts.member_removed")}>
+                            <X className="size-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {/* 添加成员:群主/群员均可(对标微信群聊邀请入群) */}
+                  <button onClick={() => { setAddMemberAddr(""); setAddMemberOpen(true); }}
+                    className="flex flex-col items-center gap-1 rounded-lg p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
+                    <span className="flex size-9 items-center justify-center rounded-full border border-dashed border-ink-600"><Plus className="size-4" /></span>
+                    <span className="w-full truncate text-center text-[10px]">{t("contacts.add_member")}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 加入申请(仅群主可见) */}
+            {isListOwner && (
+              <div>
+                <div className="mb-1.5 text-[11px] font-medium text-ink-400">{t("contacts.join_requests")}</div>
+                {listRequests.length === 0 ? (
+                  <div className="rounded-lg border border-ink-800 py-3 text-center text-[11px] text-ink-500">{t("contacts.no_join_requests")}</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {listRequests.map((req) => (
+                      <div key={req.id} className="rounded-lg border border-ink-700 bg-ink-900 p-2.5">
+                        <div className="flex items-center gap-2">
+                          <Avatar name={req.name || req.email} size={26} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-medium text-ink-100">{req.name || req.email}</div>
+                            <div className="truncate text-[10px] text-ink-400">{req.email}</div>
+                          </div>
+                          {req.status === "pending" ? (
+                            <div className="flex shrink-0 gap-1">
+                              <button onClick={() => void reviewRequest(req, true)} title={t("contacts.approve")}
+                                className="rounded p-1 text-accent-400 hover:bg-ink-800 cursor-pointer"><UserCheck className="size-3.5" /></button>
+                              <button onClick={() => void reviewRequest(req, false)} title={t("contacts.reject")}
+                                className="rounded p-1 text-danger hover:bg-ink-800 cursor-pointer"><UserX className="size-3.5" /></button>
+                            </div>
+                          ) : (
+                            <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px]", req.status === "approved" ? "bg-accent-500/15 text-accent-400" : "bg-ink-800 text-ink-400")}>
+                              {req.status === "approved" ? t("contacts.approved") : t("contacts.rejected")}
+                            </span>
+                          )}
+                        </div>
+                        {req.reason && (
+                          <div className="mt-1.5 rounded bg-ink-950 px-2 py-1 text-[11px] text-ink-300">{req.reason}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 群聊设置(对标微信群聊) */}
+            <div className="space-y-0.5 rounded-lg border border-ink-800">
+              {isListOwner && (
+                <GroupRow icon={<Pencil className="size-3.5" />} label={t("contacts.edit_group_name")}
+                  value={selList.name || selList.address}
+                  onClick={() => setMetaEdit({ name: selList.name, announcement: selList.announcement })} />
+              )}
+              <GroupRow icon={<MessageCircle className="size-3.5" />} label={t("contacts.note_label")}
+                value={selList.note || t("contacts.note_placeholder")}
+                onClick={() => setNoteEdit({ note: selList.note ?? "", nickname: selList.nickname ?? "" })} />
+              <GroupRow icon={<AtSign className="size-3.5" />} label={t("contacts.my_nickname")}
+                value={selList.nickname || t("contacts.nickname_placeholder")}
+                onClick={() => setNoteEdit({ note: selList.note ?? "", nickname: selList.nickname ?? "" })} />
+              <GroupRow icon={<Search className="size-3.5" />} label={t("contacts.search_history")}
+                onClick={() => { setSelListId(null); onCorrespondence?.(selList.address); }} />
+              <GroupSwitch icon={selList.mute ? <BellOff className="size-3.5" /> : <BellRing className="size-3.5" />}
+                label={t("contacts.mute")} checked={!!selList.mute}
+                onChange={(v) => void saveListSettings({ mute: v })} />
+              <GroupSwitch icon={selList.pinned ? <Pin className="size-3.5" /> : <PinOff className="size-3.5" />}
+                label={t("contacts.pin_chat")} checked={!!selList.pinned}
+                onChange={(v) => void saveListSettings({ pinned: v })} />
+              <GroupSwitch icon={<Users className="size-3.5" />}
+                label={t("contacts.show_member_nickname")} checked={!!selList.show_nickname}
+                onChange={(v) => void saveListSettings({ show_nickname: v })} />
+            </div>
+
+            {/* 聊天记录与群聊管理 */}
+            <div className="space-y-0.5 rounded-lg border border-ink-800">
+              <GroupRow icon={<Eraser className="size-3.5" />} label={t("contacts.clear_chat")} danger
+                onClick={() => setListConfirm({ title: t("contacts.clear_chat"), message: t("contacts.clear_chat_confirm"), fn: clearChat })} />
+              <GroupRow icon={<Trash2 className="size-3.5" />} label={isListOwner ? t("contacts.delete_group_chat") : t("contacts.delete_group_chat")} danger
+                onClick={() => setListConfirm({
+                  title: t("contacts.delete_group_chat"),
+                  message: isListOwner ? t("contacts.delete_chat_owner_confirm") : t("contacts.delete_chat_member_confirm"),
+                  fn: deleteChat,
+                })} />
+            </div>
+          </div>
+        </div>
+        )
+      )}
+
+      {/* ===== 新建分组弹窗 (对标参考图) ===== */}
+      {newGroupOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setNewGroupOpen(false)}>
+          <div className="w-[360px] rounded-xl bg-ink-900 border border-ink-700 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-6 text-[15px] font-semibold text-ink-100">{t("contacts.new_group")}</div>
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.group_name_label")}</label>
+                <Input value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} placeholder={t("contacts.group_name_placeholder")} className="flex-1 text-xs" />
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.owner_label")}</label>
+                <Select value="account" className="flex-1 text-xs" onChange={() => {}}>
+                  <option value="account">{userEmail}</option>
+                </Select>
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setNewGroupOpen(false)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void createContactGroup()} disabled={!newGroupName.trim()}>{t("common.confirm")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 创建邮件群弹窗 (对标邮箱大师) ===== */}
+      {createListOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setCreateListOpen(false)}>
+          <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.create_group")}</div>
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_addr")}</label>
+                <Input value={newListAddr} onChange={(e) => setNewListAddr(e.target.value)} placeholder={t("contacts.group_addr_ph")} className="text-xs" />
+                <div className="mt-1 text-[10px] text-ink-500">{t("contacts.group_addr_hint")}</div>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_name")}</label>
+                <Input value={newListName} onChange={(e) => setNewListName(e.target.value)} placeholder={t("contacts.mail_group_name_ph")} className="text-xs" />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setCreateListOpen(false)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void createMailList()} disabled={!newListAddr.trim()}>{t("common.confirm")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 加入邮件群弹窗 (对标邮箱大师) ===== */}
+      {joinListOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setJoinListOpen(false)}>
+          <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.join_group")}</div>
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.join_addr")}</label>
+                <Input value={joinAddr} onChange={(e) => setJoinAddr(e.target.value)} placeholder={t("contacts.group_addr_ph")} className="flex-1 text-xs" />
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.my_email")}</label>
+                <Input value={joinEmail} onChange={(e) => setJoinEmail(e.target.value)} className="flex-1 text-xs" />
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.my_name")}</label>
+                <Input value={joinName} onChange={(e) => setJoinName(e.target.value)} className="flex-1 text-xs" />
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.join_reason")}</label>
+                <Input value={joinReason} onChange={(e) => setJoinReason(e.target.value)} placeholder={t("contacts.join_reason_ph")} className="flex-1 text-xs" />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setJoinListOpen(false)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void joinMailList()} disabled={!joinAddr.trim() || !joinEmail.trim()}>{t("common.confirm")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 编辑群名+群公告弹窗 (群主权限) ===== */}
+      {metaEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setMetaEdit(null)}>
+          <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.edit_group_meta")}</div>
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_name")}</label>
+                <Input value={metaEdit.name} onChange={(e) => setMetaEdit({ ...metaEdit, name: e.target.value })} className="text-xs" />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.announcement")}</label>
+                <textarea value={metaEdit.announcement} onChange={(e) => setMetaEdit({ ...metaEdit, announcement: e.target.value })}
+                  rows={4} placeholder={t("contacts.announcement_ph")}
+                  className="w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-[13px] text-ink-100 outline-none focus:border-accent-500" />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setMetaEdit(null)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void saveListMeta()} disabled={!metaEdit.name.trim()}>{t("common.save")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 编辑备注+本群昵称弹窗 (仅自己可见) ===== */}
+      {noteEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setNoteEdit(null)}>
+          <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.note_nickname")}</div>
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.note_label")} <span className="text-ink-500">({t("contacts.self_only")})</span></label>
+                <Input value={noteEdit.note} onChange={(e) => setNoteEdit({ ...noteEdit, note: e.target.value })} placeholder={t("contacts.note_placeholder")} className="text-xs" />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.my_nickname")}</label>
+                <Input value={noteEdit.nickname} onChange={(e) => setNoteEdit({ ...noteEdit, nickname: e.target.value })} placeholder={t("contacts.nickname_placeholder")} className="text-xs" />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setNoteEdit(null)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void saveListNote()}>{t("common.save")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 添加成员弹窗 (群主/群员均可) ===== */}
+      {addMemberOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setAddMemberOpen(false)}>
+          <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.add_member")}</div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.member_addr")}</label>
+              <Input value={addMemberAddr} onChange={(e) => setAddMemberAddr(e.target.value)} placeholder={t("contacts.group_addr_ph")}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addMember(); } }} className="text-xs" />
+              <div className="mt-1 text-[10px] text-ink-500">{t("contacts.add_member_hint")}</div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" size="sm" onClick={() => setAddMemberOpen(false)}>{t("common.cancel")}</Button>
+              <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 往来邮件弹窗 (对标邮箱大师) ===== */}
+      {corrOpen && selContact && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setCorrOpen(false)}>
+          <div className="flex h-[480px] w-[560px] flex-col rounded-xl border border-ink-700 bg-ink-900 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            {/* 标题栏 */}
+            <div className="flex h-11 shrink-0 items-center justify-between border-b border-ink-700 px-4">
+              <span className="text-[13px] font-semibold text-ink-100">
+                {t("contacts.corr_title")?.replace("{email}", selContact.email) || `与 ${selContact.email} 的往来邮件`}
+              </span>
+              <button onClick={() => setCorrOpen(false)} className="rounded p-1 text-ink-400 hover:text-ink-100 cursor-pointer"><X className="size-4" /></button>
+            </div>
+            {/* 标签页: 全部 / 我收到的 / 我发出的 */}
+            <div className="flex shrink-0 gap-0 border-b border-ink-700 px-4">
+              {(["all", "received", "sent"] as const).map((tab) => (
+                <button key={tab} onClick={() => setCorrTab(tab)}
+                  className={cn("px-4 py-2 text-xs transition-colors cursor-pointer border-b-2",
+                    corrTab === tab ? "border-accent-500 font-medium text-ink-100" : "border-transparent text-ink-400 hover:text-ink-200")}>
+                  {tab === "all" ? (t("contacts.corr_all") || "全部邮件") : tab === "received" ? (t("contacts.corr_received") || "我收到的") : (t("contacts.corr_sent") || "我发出的")}
+                </button>
+              ))}
+            </div>
+            {/* 邮件列表 */}
+            <div className="flex-1 overflow-y-auto">
+              {corrLoading ? (
+                <div className="flex h-full items-center justify-center text-xs text-ink-500">{t("common.loading") || "加载中..."}</div>
+              ) : (() => {
+                const filtered = corrTab === "all" ? corrMails : corrMails.filter((m) => corrTab === "received" ? m.folder === "inbox" : m.folder === "sent");
+                if (filtered.length === 0) return <div className="flex h-full items-center justify-center text-xs text-ink-500">{t("contacts.corr_empty") || "暂无往来邮件"}</div>;
+                return (
+                  <div className="divide-y divide-ink-800">
+                    {filtered.map((m) => (
+                      <div key={m.id} className="flex items-center gap-3 px-4 py-3 hover:bg-ink-850 cursor-pointer">
+                        <Avatar name={m.from_name || m.from_addr} size={28} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-xs font-medium text-ink-200">{m.from_name || m.from_addr}</span>
+                            <span className="shrink-0 text-[10px] text-ink-500">{m.date ? new Date(m.date).toLocaleDateString() : ""}</span>
+                          </div>
+                          <div className="truncate text-xs text-ink-300">{m.subject || "(" + (t("contacts.no_subject") || "无主题") + ")"}</div>
+                          {m.snippet && <div className="truncate text-[11px] text-ink-500">{m.snippet}</div>}
+                        </div>
+                        {m.unread && <span className="size-2 shrink-0 rounded-full bg-accent-500" />}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+            {/* 底部提示 */}
+            <div className="flex h-8 shrink-0 items-center justify-center border-t border-ink-700 text-[11px] text-ink-500">
+              {corrTab === "all" ? corrMails.length : corrMails.filter((m) => corrTab === "received" ? m.folder === "inbox" : m.folder === "sent").length} {t("contacts.corr_count_unit") || "封"}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 编辑联系人面板 ===== */}
+      {panelOpen && (
+        <SlidePanel title={editing ? t("contacts.edit_title") : t("contacts.add")} onClose={() => { setPanelOpen(false); setSelId(null); }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => { setPanelOpen(false); setSelId(null); }}>{t("contacts.cancel")}</Button>
+              <Button size="sm" onClick={save} disabled={!email.trim()}>{t("contacts.save")}</Button>
+            </div>
+          }>
+          <div className="space-y-3">
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.name_ph")}</label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.email_ph")}</label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.phone_ph")}</label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.company_ph")}</label><Input value={company} onChange={(e) => setCompany(e.target.value)} /></div>
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.note_ph")}</label>
+              <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} className="w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-[13px] text-ink-100 outline-none focus:border-accent-500" />
+            </div>
+            <div><label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.birthday_ph")}</label><Input type="date" value={birthday} onChange={(e) => setBirthday(e.target.value)} className="text-xs" /></div>
+            {groups.length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.assign_group")}</label>
+                <div className="space-y-1">
+                  {groups.map((g) => (
+                    <button key={g.id} onClick={() => setEditGroups((prev) => { const n = new Set(prev); if (n.has(g.id)) n.delete(g.id); else n.add(g.id); return n; })}
+                      className="flex w-full items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-3 py-1.5 text-xs text-ink-200 hover:bg-ink-850 cursor-pointer">
+                      <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border", editGroups.has(g.id) ? "border-accent-500 bg-accent-500 text-on-accent" : "border-ink-600 text-transparent")}><Check className="size-3" /></span>
+                      <span className="flex-1 truncate text-left">{g.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </SlidePanel>
+      )}
+
+      {confirm && (
+        <ConfirmModal title={`${t("contacts.delete")} ${confirm.name || confirm.email}?`} message={t("common.confirm_delete")} confirmLabel={t("common.confirm")} cancelLabel={t("common.cancel")}
+          onConfirm={() => { api.del(`/contacts/${confirm.id}`).then(() => { if (selId === confirm.id) setSelId(null); return load(); }).catch(fail); }} onClose={() => setConfirm(null)} />
+      )}
+      {confirmBatch && (
+        <ConfirmModal title={t("contacts.batch_delete")} message={t("common.confirm_delete")} confirmLabel={t("common.confirm")} cancelLabel={t("common.cancel")}
+          onConfirm={() => void batchDelete()} onClose={() => setConfirmBatch(false)} />
+      )}
+      {listConfirm && (
+        <ConfirmModal title={listConfirm.title} message={listConfirm.message} confirmLabel={t("common.confirm")} cancelLabel={t("common.cancel")}
+          onConfirm={() => { listConfirm.fn().catch(fail); }} onClose={() => setListConfirm(null)} />
+      )}
+    </div>
+  );
+}
+
+/* ---- 详情面板字段行 ---- */
+function DetailRow({ icon, label, value, placeholder, onChange }: { icon: React.ReactNode; label: string; value: string; placeholder?: string; onChange: () => void }) {
+  return (
+    <button onClick={onChange} className="flex w-full items-center gap-3 border-b border-ink-800 py-3 text-left cursor-pointer hover:bg-ink-850 transition-colors rounded px-1">
+      <span className="text-ink-400">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] text-ink-500">{label}</div>
+        <div className={cn("truncate text-xs", value ? "text-ink-200" : "text-ink-500")}>{value || placeholder || label}</div>
+      </div>
+    </button>
+  );
+}
+
+/* ---- 群聊设置行(对标微信群聊设置面板) ---- */
+function GroupRow({ icon, label, value, onClick, danger }: {
+  icon: React.ReactNode; label: string; value?: string; onClick?: () => void; danger?: boolean;
+}) {
+  return (
+    <button onClick={onClick} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left cursor-pointer hover:bg-ink-850 transition-colors rounded-lg">
+      <span className={danger ? "text-danger" : "text-ink-400"}>{icon}</span>
+      <span className={cn("min-w-0 flex-1 truncate text-xs", danger ? "text-danger" : "text-ink-200")}>{label}</span>
+      {value !== undefined && <span className={cn("max-w-36 truncate text-[11px]", value ? "text-ink-400" : "text-ink-600")}>{value}</span>}
+      {onClick && <ChevronRight className="size-3 shrink-0 text-ink-600" />}
+    </button>
+  );
+}
+
+function GroupSwitch({ icon, label, checked, onChange }: {
+  icon: React.ReactNode; label: string; checked: boolean; onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="flex w-full items-center gap-2.5 px-3 py-2.5">
+      <span className="text-ink-400">{icon}</span>
+      <span className="min-w-0 flex-1 truncate text-xs text-ink-200">{label}</span>
+      <Switch checked={checked} onChange={onChange} />
+    </div>
+  );
+}

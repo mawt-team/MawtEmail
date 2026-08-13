@@ -1,0 +1,536 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// MailList 是一个邮件组:向 address 投递的邮件分发给全部成员。
+type MailList struct {
+	ID           int64     `json:"id"`
+	DomainID     int64     `json:"domain_id"`
+	Address      string    `json:"address"`
+	OwnerID      int64     `json:"owner_id"`      // 群主(users.id;0=管理员创建)
+	Name         string    `json:"name"`          // 群显示名(缺省取地址 local part)
+	Announcement string    `json:"announcement"`  // 群公告(群主维护)
+	MemberCount  int64     `json:"member_count"`  // 有效成员数(仅列表查询填充)
+	IsActive     bool      `json:"is_active"`
+	CreatedAt    time.Time `json:"created_at"`
+	// 以下为当前用户的本群个性化设置(仅 ListMyMailLists 填充)
+	Note         string `json:"note"`           // 群聊备注(仅自己可见)
+	Nickname     string `json:"nickname"`       // 我在本群的昵称
+	Mute         bool   `json:"mute"`           // 消息免打扰
+	Pinned       bool   `json:"pinned"`         // 置顶聊天
+	ShowNickname bool   `json:"show_nickname"`  // 显示群成员昵称
+	Hidden       bool   `json:"hidden"`         // 删除群聊(本地隐藏)
+}
+
+// ListMember 是邮件组的一个成员。
+type ListMember struct {
+	ID       int64  `json:"id"`
+	ListID   int64  `json:"list_id"`
+	Address  string `json:"address"`
+	Nickname string `json:"nickname"` // 成员在群内的昵称(未设置时为空,前端回退显示地址)
+}
+
+// ListSettings 是当前用户对某个邮件群的个性化设置(对标微信群聊设置)。
+type ListSettings struct {
+	ListID       int64  `json:"list_id"`
+	UserID       int64  `json:"user_id"`
+	Note         string `json:"note"`
+	Nickname     string `json:"nickname"`
+	Mute         bool   `json:"mute"`
+	Pinned       bool   `json:"pinned"`
+	ShowNickname bool   `json:"show_nickname"`
+	Hidden       bool   `json:"hidden"`
+}
+
+// Mention 是邮件群 @成员提醒(铃铛展示)。
+type Mention struct {
+	ID          int64      `json:"id"`
+	ListID      int64      `json:"list_id"`
+	ListAddress string     `json:"list_address"` // 群地址(JOIN 填充)
+	ListName    string     `json:"list_name"`    // 群显示名(JOIN 填充)
+	FromAddress string     `json:"from_address"`
+	Subject     string     `json:"subject"`
+	ReadAt      *time.Time `json:"read_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+// JoinRequest 是邮件群加入申请(客户端「加入邮件群」→群主审批)。
+type JoinRequest struct {
+	ID         int64      `json:"id"`
+	ListID     int64      `json:"list_id"`
+	UserID     int64      `json:"user_id"` // 申请人(users.id;0=外部邮箱)
+	Email      string     `json:"email"`
+	Name       string     `json:"name"`
+	Reason     string     `json:"reason"`
+	Status     string     `json:"status"` // pending / approved / rejected
+	ReviewedBy int64      `json:"reviewed_by"`
+	ReviewedAt *time.Time `json:"reviewed_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+// CreateMailList 创建邮件组。actor 为操作人。
+func (s *Store) CreateMailList(ctx context.Context, actor int64, l *MailList) (*MailList, error) {
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO mail_lists (domain_id, address, owner_id, name, is_active, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $6)
+		RETURNING id, domain_id, address, owner_id, name, announcement, is_active, created_at`,
+		l.DomainID, strings.ToLower(l.Address), l.OwnerID, l.Name, l.IsActive, actor,
+	).Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+	if err != nil {
+		return nil, translateErr(err)
+	}
+	return l, nil
+}
+
+// UpdateMailListMeta 修改邮件群名称与公告(群主权限由 API 层校验)。actor 为操作人。
+func (s *Store) UpdateMailListMeta(ctx context.Context, actor, id int64, name, announcement string) error {
+	res, err := s.pool.Exec(ctx, `
+		UPDATE mail_lists SET name = $2, announcement = $3, updated_by = $4, updated_at = now()
+		WHERE id = $1 AND NOT is_deleted`, id, name, announcement, actor)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetMailListByAddress 按完整地址查询邮件组(不区分大小写)。
+func (s *Store) GetMailListByAddress(ctx context.Context, addr string) (*MailList, error) {
+	l := &MailList{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		FROM mail_lists WHERE address = $1 AND is_active AND NOT is_deleted`, strings.ToLower(addr)).
+		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// GetMailListByID 按 ID 查询邮件组(域范围校验用)。
+func (s *Store) GetMailListByID(ctx context.Context, id int64) (*MailList, error) {
+	l := &MailList{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		FROM mail_lists WHERE id = $1 AND NOT is_deleted`, id).
+		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// ListMailListsByDomain 返回指定域下全部邮件组。
+func (s *Store) ListMailListsByDomain(ctx context.Context, domainID int64) ([]MailList, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		FROM mail_lists WHERE domain_id = $1 AND NOT is_deleted ORDER BY address`, domainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []MailList{} // 空结果返回空数组而非 null
+	for rows.Next() {
+		var l MailList
+		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// DeleteMailList 软删除邮件组,并级联软删成员。actor 为操作人。
+func (s *Store) DeleteMailList(ctx context.Context, actor, id int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE mail_list_members SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now() WHERE list_id = $1 AND NOT is_deleted`, id, actor); err != nil {
+		return err
+	}
+	res, err := tx.Exec(ctx,
+		`UPDATE mail_lists SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now() WHERE id = $1 AND NOT is_deleted`, id, actor)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
+// AddListMember 向邮件组添加成员(同组同地址幂等)。actor 为操作人。
+func (s *Store) AddListMember(ctx context.Context, actor, listID int64, address string) error {
+	address = strings.ToLower(strings.TrimSpace(address))
+	if address == "" {
+		return fmt.Errorf("成员地址不能为空")
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO mail_list_members (list_id, address, created_by, updated_by)
+		VALUES ($1, $2, $3, $3)
+		ON CONFLICT (list_id, address) WHERE NOT is_deleted DO NOTHING`, listID, address, actor)
+	return err
+}
+
+// DeleteListMember 软删除邮件组成员。actor 为操作人。
+func (s *Store) DeleteListMember(ctx context.Context, actor, memberID int64) error {
+	res, err := s.pool.Exec(ctx,
+		`UPDATE mail_list_members SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now() WHERE id = $1 AND NOT is_deleted`, memberID, actor)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetListMemberByID 按 ID 查询邮件组成员(域范围校验用)。
+func (s *Store) GetListMemberByID(ctx context.Context, id int64) (*ListMember, error) {
+	m := &ListMember{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, list_id, address FROM mail_list_members WHERE id = $1 AND NOT is_deleted`, id).
+		Scan(&m.ID, &m.ListID, &m.Address)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// ListListMembers 返回邮件组的全部成员,并附上各成员在本群设置的昵称
+// (昵称存于 mail_list_settings.nickname,按 user 维度;外部成员/未设置昵称时为空)。
+func (s *Store) ListListMembers(ctx context.Context, listID int64) ([]ListMember, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.list_id, m.address,
+		       COALESCE(s.nickname, '') AS nickname
+		FROM mail_list_members m
+		LEFT JOIN users u ON NOT u.is_deleted
+		       AND m.address = u.local_part || '@' || (SELECT d.name FROM domains d WHERE d.id = u.domain_id AND NOT d.is_deleted)
+		LEFT JOIN mail_list_settings s ON s.list_id = m.list_id AND s.user_id = u.id AND NOT s.is_deleted
+		WHERE m.list_id = $1 AND NOT m.is_deleted
+		ORDER BY m.address`, listID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []ListMember{} // 空结果返回空数组而非 null
+	for rows.Next() {
+		var m ListMember
+		if err := rows.Scan(&m.ID, &m.ListID, &m.Address, &m.Nickname); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ─── 客户端「创建/加入邮件群」(对标网易邮箱大师) ───
+
+// GetUserEmail 返回用户的完整邮箱地址(local_part@domain)。
+func (s *Store) GetUserEmail(ctx context.Context, userID int64) (string, error) {
+	var local, domainName string
+	err := s.pool.QueryRow(ctx, `
+		SELECT u.local_part, d.name
+		FROM users u JOIN domains d ON d.id = u.domain_id
+		WHERE u.id = $1 AND NOT u.is_deleted AND NOT d.is_deleted`, userID).
+		Scan(&local, &domainName)
+	if err != nil {
+		return "", err
+	}
+	return local + "@" + domainName, nil
+}
+
+// ListMyMailLists 返回用户创建的与已加入的全部邮件组(置顶在前,按最近创建/加入倒序),
+// 并附当前用户的个性化设置;hidden(删除群聊)的群不返回。
+func (s *Store) ListMyMailLists(ctx context.Context, userID int64, userEmail string) ([]MailList, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT l.id, l.domain_id, l.address, l.owner_id, l.name, l.announcement, l.is_active, l.created_at,
+		       (SELECT count(*) FROM mail_list_members m WHERE m.list_id = l.id AND NOT m.is_deleted) AS member_count,
+		       COALESCE(s.note, ''), COALESCE(s.nickname, ''), COALESCE(s.mute, FALSE), COALESCE(s.pinned, FALSE),
+		       COALESCE(s.show_nickname, FALSE), COALESCE(s.hidden, FALSE)
+		FROM mail_lists l
+		LEFT JOIN mail_list_members m ON m.list_id = l.id AND m.address = $2 AND NOT m.is_deleted
+		LEFT JOIN mail_list_settings s ON s.list_id = l.id AND s.user_id = $1 AND NOT s.is_deleted
+		WHERE NOT l.is_deleted AND l.is_active
+		  AND (l.owner_id = $1 OR (m.address = $2 AND NOT m.is_deleted))
+		  AND COALESCE(s.hidden, FALSE) = FALSE
+		ORDER BY COALESCE(s.pinned, FALSE) DESC, l.created_at DESC`, userID, strings.ToLower(userEmail))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []MailList{} // 空结果返回空数组而非 null
+	for rows.Next() {
+		var l MailList
+		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt,
+			&l.MemberCount, &l.Note, &l.Nickname, &l.Mute, &l.Pinned, &l.ShowNickname, &l.Hidden); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// GetListSettings 返回当前用户对某邮件群的个性化设置(无记录时返回零值)。
+func (s *Store) GetListSettings(ctx context.Context, listID, userID int64) (*ListSettings, error) {
+	st := &ListSettings{ListID: listID, UserID: userID}
+	err := s.pool.QueryRow(ctx, `
+		SELECT note, nickname, mute, pinned, show_nickname, hidden FROM mail_list_settings
+		WHERE list_id = $1 AND user_id = $2 AND NOT is_deleted`, listID, userID).
+		Scan(&st.Note, &st.Nickname, &st.Mute, &st.Pinned, &st.ShowNickname, &st.Hidden)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return st, nil // 无设置 = 全默认值
+	}
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// UpsertListSettings 保存当前用户对某邮件群的个性化设置(存在则更新,不存在则插入)。
+// actor 为操作人。
+func (s *Store) UpsertListSettings(ctx context.Context, actor, listID, userID int64, st *ListSettings) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO mail_list_settings (list_id, user_id, note, nickname, mute, pinned, show_nickname, hidden, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+		ON CONFLICT (list_id, user_id) WHERE NOT is_deleted DO UPDATE SET
+		    note = $3, nickname = $4, mute = $5, pinned = $6, show_nickname = $7, hidden = $8,
+		    updated_by = $9, updated_at = now()`,
+		listID, userID, st.Note, st.Nickname, st.Mute, st.Pinned, st.ShowNickname, st.Hidden, actor)
+	return err
+}
+
+// DeleteListSettings 软删除用户对某邮件群的设置(删除群聊时清理本地状态)。actor 为操作人。
+func (s *Store) DeleteListSettings(ctx context.Context, actor, listID, userID int64) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE mail_list_settings SET is_deleted = TRUE, deleted_by = $3, deleted_at = now(),
+		       updated_by = $3, updated_at = now()
+		WHERE list_id = $1 AND user_id = $2 AND NOT is_deleted`, listID, userID, actor)
+	return err
+}
+
+// ─── @成员提醒(铃铛) ───
+
+// CreateMention 为被 @ 的本地成员写入一条群提醒。actor 为投递人(0=系统)。
+func (s *Store) CreateMention(ctx context.Context, actor, listID, userID int64, from, subject string) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO mail_list_mentions (list_id, user_id, from_address, subject, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $5)`, listID, userID, from, subject, actor)
+	return err
+}
+
+// ListMyMentions 返回当前用户的 @提醒(未读在前,按时间倒序)。
+func (s *Store) ListMyMentions(ctx context.Context, userID int64, limit int) ([]Mention, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.list_id, l.address, l.name, m.from_address, m.subject, m.read_at, m.created_at
+		FROM mail_list_mentions m
+		JOIN mail_lists l ON l.id = m.list_id AND NOT l.is_deleted
+		WHERE m.user_id = $1 AND NOT m.is_deleted
+		ORDER BY (m.read_at IS NULL) DESC, m.created_at DESC
+		LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Mention{} // 空结果返回空数组而非 null
+	for rows.Next() {
+		var m Mention
+		if err := rows.Scan(&m.ID, &m.ListID, &m.ListAddress, &m.ListName, &m.FromAddress, &m.Subject, &m.ReadAt, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// CountUnreadMentions 返回当前用户的未读 @提醒数(铃铛角标)。
+func (s *Store) CountUnreadMentions(ctx context.Context, userID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM mail_list_mentions
+		WHERE user_id = $1 AND read_at IS NULL AND NOT is_deleted`, userID).Scan(&n)
+	return n, err
+}
+
+// MarkMentionsRead 将指定 @提醒标记为已读(ids 为空时全部标记)。actor 为操作人。
+func (s *Store) MarkMentionsRead(ctx context.Context, actor, userID int64, ids []int64) error {
+	if len(ids) == 0 {
+		_, err := s.pool.Exec(ctx, `
+			UPDATE mail_list_mentions SET read_at = now(), updated_by = $2, updated_at = now()
+			WHERE user_id = $1 AND read_at IS NULL AND NOT is_deleted`, userID, actor)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE mail_list_mentions SET read_at = now(), updated_by = $3, updated_at = now()
+		WHERE user_id = $1 AND id = ANY($2) AND read_at IS NULL AND NOT is_deleted`, userID, ids, actor)
+	return err
+}
+
+// ListMailIDsByGroupAddr 返回当前用户与该邮件群相关的全部邮件 ID(收/发/抄送命中群地址),
+// 用于「清空聊天记录」(移到垃圾箱;已在垃圾箱的跳过)。
+func (s *Store) ListMailIDsByGroupAddr(ctx context.Context, userID int64, addr string) ([]MailMessage, error) {
+	addr = strings.ToLower(addr)
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, maildir_rel, size_bytes, folder FROM mail_messages
+		WHERE user_id = $1 AND NOT is_deleted AND folder <> 'trash'
+		  AND (from_address ILIKE $2 OR to_addresses ILIKE $2 OR cc_addresses ILIKE $2)
+		ORDER BY date DESC`, userID, "%"+addr+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []MailMessage{}
+	for rows.Next() {
+		var m MailMessage
+		if err := rows.Scan(&m.ID, &m.MaildirRel, &m.SizeBytes, &m.Folder); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// CountListMembers 返回邮件组有效成员数。
+func (s *Store) CountListMembers(ctx context.Context, listID int64) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM mail_list_members WHERE list_id = $1 AND NOT is_deleted`, listID).Scan(&n)
+	return n, err
+}
+
+// IsListMember 判断地址是否为邮件组有效成员。
+func (s *Store) IsListMember(ctx context.Context, listID int64, address string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM mail_list_members
+		WHERE list_id = $1 AND address = $2 AND NOT is_deleted)`,
+		listID, strings.ToLower(strings.TrimSpace(address))).Scan(&ok)
+	return ok, err
+}
+
+// CreateJoinRequest 提交邮件群加入申请。同一组同一邮箱已有待审申请时返回 ErrConflict。
+func (s *Store) CreateJoinRequest(ctx context.Context, actor, userID, listID int64, email, name, reason string) (*JoinRequest, error) {
+	j := &JoinRequest{ListID: listID, UserID: userID, Email: email, Name: name, Reason: reason}
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO mail_list_join_requests (list_id, user_id, email, name, reason, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $6)
+		RETURNING id, list_id, user_id, email, name, reason, status, reviewed_by, reviewed_at, created_at`,
+		listID, userID, strings.ToLower(strings.TrimSpace(email)), name, reason, actor,
+	).Scan(&j.ID, &j.ListID, &j.UserID, &j.Email, &j.Name, &j.Reason, &j.Status, &j.ReviewedBy, &j.ReviewedAt, &j.CreatedAt)
+	if err != nil {
+		return nil, translateErr(err)
+	}
+	return j, nil
+}
+
+// ListJoinRequests 返回邮件组的加入申请(群主管理用,待审在前)。
+func (s *Store) ListJoinRequests(ctx context.Context, listID int64) ([]JoinRequest, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, list_id, user_id, email, name, reason, status, reviewed_by, reviewed_at, created_at
+		FROM mail_list_join_requests
+		WHERE list_id = $1 AND NOT is_deleted
+		ORDER BY (status = 'pending') DESC, created_at DESC`, listID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []JoinRequest{} // 空结果返回空数组而非 null
+	for rows.Next() {
+		var j JoinRequest
+		if err := rows.Scan(&j.ID, &j.ListID, &j.UserID, &j.Email, &j.Name, &j.Reason, &j.Status, &j.ReviewedBy, &j.ReviewedAt, &j.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// ReviewJoinRequest 审批加入申请:通过则把申请人加入成员,并更新申请状态。actor 为审批人。
+// 申请已审批过时返回 ErrConflict。
+func (s *Store) ReviewJoinRequest(ctx context.Context, actor, reqID int64, approve bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var j JoinRequest
+	err = tx.QueryRow(ctx, `
+		SELECT id, list_id, user_id, email, name, reason, status, reviewed_by, reviewed_at, created_at
+		FROM mail_list_join_requests WHERE id = $1 AND NOT is_deleted FOR UPDATE`, reqID).
+		Scan(&j.ID, &j.ListID, &j.UserID, &j.Email, &j.Name, &j.Reason, &j.Status, &j.ReviewedBy, &j.ReviewedAt, &j.CreatedAt)
+	if err != nil {
+		return translateErr(err)
+	}
+	if j.Status != "pending" {
+		return ErrConflict // 已审批,禁止重复操作
+	}
+
+	status := "rejected"
+	if approve {
+		status = "approved"
+		// 批准即加入成员(幂等;成员地址为申请人填写的邮箱,可为外部地址)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO mail_list_members (list_id, address, created_by, updated_by)
+			VALUES ($1, $2, $3, $3)
+			ON CONFLICT (list_id, address) WHERE NOT is_deleted DO NOTHING`,
+			j.ListID, j.Email, actor); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE mail_list_join_requests SET status = $2, reviewed_by = $3, reviewed_at = now(),
+		       updated_by = $3, updated_at = now()
+		WHERE id = $1 AND NOT is_deleted`, reqID, status, actor); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RemoveListMemberByAddress 按地址移除邮件组成员(退出群)。actor 为操作人。
+func (s *Store) RemoveListMemberByAddress(ctx context.Context, actor, listID int64, address string) error {
+	res, err := s.pool.Exec(ctx, `
+		UPDATE mail_list_members SET is_deleted = TRUE, deleted_by = $3, deleted_at = now(),
+		       updated_by = $3, updated_at = now()
+		WHERE list_id = $1 AND address = $2 AND NOT is_deleted`,
+		listID, strings.ToLower(strings.TrimSpace(address)), actor)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

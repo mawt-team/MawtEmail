@@ -1,0 +1,583 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawtemail/mawtemail/internal/store"
+)
+
+// handleListMyMailLists 返回当前用户创建与加入的邮件群(通讯录「邮件群」)。
+func (s *Server) handleListMyMailLists(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	email, err := s.store.GetUserEmail(r.Context(), uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
+		return
+	}
+	ls, err := s.store.ListMyMailLists(r.Context(), uid, email)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮件群失败")
+		return
+	}
+	writeList(w, ls)
+}
+
+// handleCreateMyMailList 客户端创建邮件群:地址须在本人所在域,且不与用户/别名/邮件组冲突。
+func (s *Server) handleCreateMyMailList(w http.ResponseWriter, r *http.Request) {
+	u := s.currentUser(r)
+	if u == nil {
+		writeErr(w, http.StatusUnauthorized, "未登录")
+		return
+	}
+	var req struct {
+		Address string `json:"address"`
+		Name    string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Address == "" {
+		writeErr(w, http.StatusBadRequest, "请提供群地址")
+		return
+	}
+	addr := strings.ToLower(strings.TrimSpace(req.Address))
+	if err := domain.ValidateAddress(addr); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// 域必须为本人所在域(不能在他人域下建群)
+	dom := addr[strings.LastIndex(addr, "@")+1:]
+	d, err := s.store.GetDomainByName(r.Context(), dom)
+	if err != nil || d.ID != u.DomainID {
+		writeErr(w, http.StatusBadRequest, "只能在本账号所属域下创建邮件群")
+		return
+	}
+	// 投递优先级:用户 > 别名 > 通配别名 > 邮件组;地址与用户/别名冲突时邮件组收不到邮件,必须阻止
+	if _, _, err := s.store.GetUserByEmail(r.Context(), addr); err == nil {
+		writeErr(w, http.StatusConflict, "该地址已被用户占用")
+		return
+	}
+	if _, err := s.store.GetAliasByAddress(r.Context(), addr); err == nil {
+		writeErr(w, http.StatusConflict, "该地址已被别名占用")
+		return
+	}
+	if _, err := s.store.GetMailListByAddress(r.Context(), addr); err == nil {
+		writeErr(w, http.StatusConflict, "邮件群已存在")
+		return
+	}
+
+	userEmail, err := s.store.GetUserEmail(r.Context(), u.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
+		return
+	}
+	l, err := s.store.CreateMailList(r.Context(), u.ID, &store.MailList{
+		DomainID: d.ID,
+		Address:  addr,
+		OwnerID:  u.ID,
+		Name:     strings.TrimSpace(req.Name),
+		IsActive: true,
+	})
+	if err == store.ErrConflict {
+		writeErr(w, http.StatusConflict, "邮件群已存在")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "创建邮件群失败")
+		return
+	}
+	// 创建者自动成为首位成员
+	if err := s.store.AddListMember(r.Context(), u.ID, l.ID, userEmail); err != nil {
+		s.logger.Warn("创建邮件群后加入创建者失败", "list", addr, "error", err)
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+// handleJoinMailList 提交邮件群加入申请(对标网易邮箱大师「加入邮件群」,按群地址申请)。
+func (s *Server) handleJoinMailList(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Address string `json:"address"`
+		Email   string `json:"email"`
+		Name    string `json:"name"`
+		Reason  string `json:"reason"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Address == "" {
+		writeErr(w, http.StatusBadRequest, "请提供群地址")
+		return
+	}
+	addr := strings.ToLower(strings.TrimSpace(req.Address))
+	if err := domain.ValidateAddress(addr); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	l, err := s.store.GetMailListByAddress(r.Context(), addr)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	// 管理员创建的邮件组(无群主)不支持申请加入,由管理端直接管理成员
+	if l.OwnerID == 0 {
+		writeErr(w, http.StatusBadRequest, "该邮件群暂不支持申请加入")
+		return
+	}
+	if req.Email == "" {
+		writeErr(w, http.StatusBadRequest, "请提供我的邮箱")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if err := domain.ValidateAddress(email); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// 已是成员则无需申请
+	ok, err := s.store.IsListMember(r.Context(), l.ID, email)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询成员失败")
+		return
+	}
+	if ok {
+		writeErr(w, http.StatusConflict, "你已是该邮件群成员")
+		return
+	}
+	// email 若为本站用户,记录其 user_id(审批后投递走本地邮箱)
+	uid := int64(0)
+	if u, _, err := s.store.GetUserByEmail(r.Context(), email); err == nil {
+		uid = u.ID
+	}
+	jr, err := s.store.CreateJoinRequest(r.Context(), currentUserID(r), uid, l.ID, email, req.Name, req.Reason)
+	if err == store.ErrConflict {
+		writeErr(w, http.StatusConflict, "申请已提交,请等待群主审批")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "提交申请失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, jr)
+}
+
+// requireListOwner 校验当前用户是邮件群群主,否则返回 false 并已写错误响应。
+func (s *Server) requireListOwner(w http.ResponseWriter, r *http.Request, id int64) (*store.MailList, bool) {
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return nil, false
+	}
+	if l.OwnerID != currentUserID(r) {
+		writeErr(w, http.StatusForbidden, "仅群主可执行该操作")
+		return nil, false
+	}
+	return l, true
+}
+
+// handleListMailListRequests 返回邮件群的加入申请(群主管理)。
+func (s *Server) handleListMailListRequests(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	rs, err := s.store.ListJoinRequests(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询申请失败")
+		return
+	}
+	writeList(w, rs)
+}
+
+// handleReviewMailListRequest 审批加入申请(批准则入群,拒绝则驳回)。
+func (s *Server) handleReviewMailListRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	reqID, err := strconv.ParseInt(r.PathValue("reqId"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的申请 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	var req struct {
+		Action string `json:"action"` // approve / reject
+	}
+	if err := decodeJSON(r, &req); err != nil || (req.Action != "approve" && req.Action != "reject") {
+		writeErr(w, http.StatusBadRequest, "无效的审批操作")
+		return
+	}
+	err = s.store.ReviewJoinRequest(r.Context(), currentUserID(r), reqID, req.Action == "approve")
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "申请不存在")
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, "该申请已审批")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "审批失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"reviewed": true})
+}
+
+// handleListMyMailListMembers 返回邮件群成员列表(群主/成员可看)。
+func (s *Server) handleListMyMailListMembers(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	if l.OwnerID != uid {
+		email, err := s.store.GetUserEmail(r.Context(), uid)
+		if err != nil || !s.isListMember(r, l.ID, email) {
+			writeErr(w, http.StatusForbidden, "仅群成员可查看")
+			return
+		}
+	}
+	ms, err := s.store.ListListMembers(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询成员失败")
+		return
+	}
+	writeList(w, ms)
+}
+
+func (s *Server) isListMember(r *http.Request, listID int64, email string) bool {
+	if email == "" {
+		return false
+	}
+	ok, err := s.store.IsListMember(r.Context(), listID, email)
+	return err == nil && ok
+}
+
+// handleRemoveMyMailListMember 群主移除成员。
+func (s *Server) handleRemoveMyMailListMember(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	memberID, err := strconv.ParseInt(r.PathValue("memberId"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的成员 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	m, err := s.store.GetListMemberByID(r.Context(), memberID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "成员不存在")
+		return
+	}
+	if m.ListID != id {
+		writeErr(w, http.StatusBadRequest, "成员不属于该邮件群")
+		return
+	}
+	if err := s.store.DeleteListMember(r.Context(), currentUserID(r), memberID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "移除成员失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// handleLeaveMyMailList 成员退出邮件群(群主不可退出,只能解散)。
+func (s *Server) handleLeaveMyMailList(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	if l.OwnerID == uid {
+		writeErr(w, http.StatusBadRequest, "群主不能退出,请解散邮件群")
+		return
+	}
+	email, err := s.store.GetUserEmail(r.Context(), uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
+		return
+	}
+	if err := s.store.RemoveListMemberByAddress(r.Context(), uid, id, email); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusBadRequest, "你不在该邮件群中")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "退出失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"left": true})
+}
+
+// handleDeleteMyMailList 群主解散邮件群(级联移除成员与申请)。
+func (s *Server) handleDeleteMyMailList(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	if err := s.store.DeleteMailList(r.Context(), currentUserID(r), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "解散邮件群失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// ─── 邮件群「微信群化」:群信息/成员添加/个性化设置/@提醒/清空与删除群聊 ───
+
+// handleUpdateMyMailList 修改群名称与公告(群主权限)。
+func (s *Server) handleUpdateMyMailList(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	var req struct {
+		Name         string `json:"name"`
+		Announcement string `json:"announcement"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	if len(req.Name) > 100 {
+		writeErr(w, http.StatusBadRequest, "群名称过长")
+		return
+	}
+	if len(req.Announcement) > 2000 {
+		writeErr(w, http.StatusBadRequest, "群公告过长")
+		return
+	}
+	if err := s.store.UpdateMailListMeta(r.Context(), currentUserID(r), id,
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.Announcement)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "修改邮件群信息失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// handleAddMyMailListMember 手动添加成员(群主与普通成员均可,对标微信群聊邀请入群)。
+func (s *Server) handleAddMyMailListMember(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	// 成员身份校验:群主或群成员可添加
+	if l.OwnerID != uid {
+		email, err := s.store.GetUserEmail(r.Context(), uid)
+		if err != nil || !s.isListMember(r, id, email) {
+			writeErr(w, http.StatusForbidden, "仅群成员可添加人员")
+			return
+		}
+	}
+	var req struct {
+		Address string `json:"address"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Address == "" {
+		writeErr(w, http.StatusBadRequest, "请提供成员地址")
+		return
+	}
+	if err := domain.ValidateAddress(req.Address); err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的成员地址")
+		return
+	}
+	if err := s.store.AddListMember(r.Context(), uid, id, req.Address); err != nil {
+		writeErr(w, http.StatusInternalServerError, "添加成员失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"added": true})
+}
+
+// handleGetMyMailListSettings 返回当前用户对某邮件群的个性化设置。
+func (s *Server) handleGetMyMailListSettings(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, err := s.store.GetMailListByID(r.Context(), id); err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	st, err := s.store.GetListSettings(r.Context(), id, currentUserID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询设置失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// handleUpdateMyMailListSettings 保存当前用户对某邮件群的个性化设置
+// (备注/本群昵称/免打扰/置顶/显示成员昵称,对标微信群聊设置)。
+func (s *Server) handleUpdateMyMailListSettings(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, err := s.store.GetMailListByID(r.Context(), id); err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	var req store.ListSettings
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	if len(req.Note) > 200 || len(req.Nickname) > 50 {
+		writeErr(w, http.StatusBadRequest, "备注或昵称过长")
+		return
+	}
+	req.ListID = id
+	req.UserID = currentUserID(r)
+	if err := s.store.UpsertListSettings(r.Context(), req.UserID, id, req.UserID, &req); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存设置失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": true})
+}
+
+// handleClearMyMailListChat 清空聊天记录:把当前用户与该群相关的邮件全部移入垃圾箱
+// (仅清除自己的,群与成员身份不受影响)。
+func (s *Server) handleClearMyMailListChat(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	u, domainName, err := s.store.GetUserByEmail(r.Context(), claimsFrom(r).Email)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询用户失败")
+		return
+	}
+	ms, err := s.store.ListMailIDsByGroupAddr(r.Context(), uid, l.Address)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询聊天记录失败")
+		return
+	}
+	moved := 0
+	for _, m := range ms {
+		newRel, mErr := s.storage.MoveMessage(domainName, u.LocalPart, m.MaildirRel, "Trash")
+		if mErr != nil {
+			s.logger.Warn("清空群聊邮件失败(跳过)", "id", m.ID, "error", mErr)
+			continue
+		}
+		if _, mErr := s.store.MoveMail(r.Context(), uid, uid, m.ID, "trash"); mErr != nil {
+			s.logger.Warn("清空群聊更新索引失败(跳过)", "id", m.ID, "error", mErr)
+			continue
+		}
+		_ = s.store.UpdateMaildirRel(r.Context(), uid, uid, m.ID, newRel)
+		moved++
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"cleared": moved})
+}
+
+// handleDeleteMyMailListChat 删除群聊:成员=退出群+清空本地群邮件+清理设置;
+// 群主=解散群+清空本地群邮件+清理设置。与「清空聊天记录」的区别:同时离开/解散群。
+func (s *Server) handleDeleteMyMailListChat(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	email, err := s.store.GetUserEmail(r.Context(), uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
+		return
+	}
+	if l.OwnerID == uid {
+		// 群主:解散群(级联移除成员与申请)
+		if err := s.store.DeleteMailList(r.Context(), uid, id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "解散邮件群失败")
+			return
+		}
+	} else {
+		// 普通成员:退出群
+		if err := s.store.RemoveListMemberByAddress(r.Context(), uid, id, email); err != nil {
+			writeErr(w, http.StatusInternalServerError, "退出邮件群失败")
+			return
+		}
+	}
+	// 清空本地聊天记录
+	u, domainName, err := s.store.GetUserByEmail(r.Context(), claimsFrom(r).Email)
+	if err == nil {
+		if ms, qErr := s.store.ListMailIDsByGroupAddr(r.Context(), uid, l.Address); qErr == nil {
+			for _, m := range ms {
+				if newRel, mErr := s.storage.MoveMessage(domainName, u.LocalPart, m.MaildirRel, "Trash"); mErr == nil {
+					if _, mErr := s.store.MoveMail(r.Context(), uid, uid, m.ID, "trash"); mErr == nil {
+						_ = s.store.UpdateMaildirRel(r.Context(), uid, uid, m.ID, newRel)
+					}
+				}
+			}
+		}
+	}
+	// 清理本地设置
+	_ = s.store.DeleteListSettings(r.Context(), uid, id, uid)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// handleListMyMentions 返回当前用户的 @成员提醒(未读在前,最多 30 条)。
+func (s *Server) handleListMyMentions(w http.ResponseWriter, r *http.Request) {
+	ms, err := s.store.ListMyMentions(r.Context(), currentUserID(r), 30)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询提醒失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, ms)
+}
+
+// handleMarkMyMentionsRead 将 @提醒标记为已读(不传 ids 时全部已读)。
+func (s *Server) handleMarkMyMentionsRead(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ids []int64 `json:"ids"`
+	}
+	_ = decodeJSON(r, &req) // 空请求体也允许(全部已读)
+	if err := s.store.MarkMentionsRead(r.Context(), currentUserID(r), currentUserID(r), req.Ids); err != nil {
+		writeErr(w, http.StatusInternalServerError, "标记已读失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"read": true})
+}

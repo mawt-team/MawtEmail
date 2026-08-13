@@ -1,0 +1,73 @@
+# MawtEmail 配置示例。
+# 复制为 config.yaml 后按需修改;所有项均可用 MAWT_* 环境变量覆盖。
+
+http:
+  addr: ":52100"        # Webmail 与 REST API 监听地址
+  health_addr: ":52101" # 健康检查监听地址
+  admin_addr: ":52102"  # 管理端控制台监听地址(独立域名反代;留空不启用)
+
+smtp:
+  inbound_addr: ":25"   # MX 收信监听地址(标准端口 25)
+  submit_addr: ":587"   # 客户端发信提交监听地址(标准端口 587)
+  smtps_addr: ":465"    # 隐式 TLS 提交地址(留空不启用)
+  pop3_addr: ":52110"   # POP3 收信地址(内部端口,留空不启用)
+  imap_addr: ":52143"   # IMAP 收发信地址(内部端口,留空不启用)
+  imaps_addr: ":993"    # IMAPS 隐式 TLS 地址(需配置 TLS 证书,留空不启用)
+  hostname: "mail.example.com"
+
+database:
+  dsn: "postgres://postgres:CHANGE_ME@localhost:5432/mawtemail?sslmode=disable"
+
+storage:
+  maildir_path: "./data/maildir"
+
+auth:
+  jwt_secret: "CHANGE_ME_RANDOM_STRING"
+
+server:
+  public_url: "https://mail.example.com"
+  # 非空时启动自动确保该主域存在(首次部署免手工建域)
+  primary_domain: "example.com"
+  # Let's Encrypt 自动证书(为 25/465/587/993 提供证书;HTTP-01 需公网 80)
+  acme:
+    enabled: false
+    email: "admin@example.com"
+    domains: ["mail.example.com"]
+    http_addr: ":80"
+    # cache_dir: "./data/certs"
+    # dir: "https://acme-staging-v02.api.letsencrypt.org/directory"  # 测试环境
+
+# 反垃圾:灰名单与 DNSBL(默认全部关闭,避免误杀)
+antispam:
+  enabled: false          # DNSBL 命中/带 X-Mawt-Spam 头投递到 Spam 文件夹
+  greylist: false         # 未认证会话首次 RCPT 450 临时拒绝
+  greylist_ttl: 300       # 放行等待秒数
+  dnsbl: []               # 如 ["zen.spamhaus.org"]
+
+# 病毒扫描:ClamAV clamd(需自行部署 ClamAV;clamd 不可达时放行)
+antivirus:
+  enabled: false
+  clamd_addr: "127.0.0.1:3310"
+
+# Prometheus 指标(HTTP 端口暴露 GET /metrics)
+metrics:
+  enabled: false
+
+# 邮件翻译(默认关闭;启用后 Webmail 邮件详情页显示翻译按钮)
+translate:
+  provider: none          # none=禁用;libretranslate=自托管 LibreTranslate
+  base_url: ""            # LibreTranslate 服务地址,如 http://localhost:5000
+  api_key: ""             # 可选 API 密钥(LibreTranslate 开启认证时使用)
+
+# 容量与用量上限(网易需付费的能力在本项目对所有用户免费开放,这里只调数值;0=不限制)
+limits:
+  default_user_quota_bytes: 53687091200   # 新用户默认邮箱容量,默认 50GiB;0=不限
+  max_group_recipients: 400               # 单封邮件收件人总数上限(To+Cc+Bcc);0=不限
+  max_external_accounts: 0                # 单用户可关联的外部邮箱数;0=不限
+  max_attachment_bytes: 26214400          # 单个附件大小上限,默认 25MiB;0=不限
+  cloud_max_file_bytes: 209715200       # 云文件单文件上限,默认 200MiB;0=不限
+  cloud_quota_bytes: 0                  # 单用户云空间总配额;0=不限
+  max_devices: 0                        # 单用户并发登录设备数;0=不限
+  mail_recovery_days: 30                  # 彻底删除后的可恢复天数;0=立即物理删除
+
+migrations_dir: "./migrations"

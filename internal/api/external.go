@@ -1,0 +1,283 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/mawtemail/mawtemail/internal/fetch"
+	"github.com/mawtemail/mawtemail/internal/store"
+)
+
+// externalAccountView 是返回给前端的账号视图(不含密码)。
+type externalAccountView struct {
+	ID          int64   `json:"id"`
+	Provider    string  `json:"provider"`
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	UseTLS      bool    `json:"use_tls"`
+	Username    string  `json:"username"`
+	Enabled     bool    `json:"enabled"`
+	Folder      string  `json:"folder"`
+	LastFetchAt *string `json:"last_fetch_at,omitempty"`
+	LastError   string  `json:"last_error,omitempty"`
+}
+
+func toExternalView(a store.ExternalAccount) externalAccountView {
+	v := externalAccountView{
+		ID: a.ID, Provider: a.Provider, Host: a.Host, Port: a.Port, UseTLS: a.UseTLS,
+		Username: a.Username, Enabled: a.Enabled, Folder: a.Folder, LastError: a.LastError,
+	}
+	if a.LastFetchAt != nil {
+		s := a.LastFetchAt.Format("2006-01-02 15:04:05")
+		v.LastFetchAt = &s
+	}
+	return v
+}
+
+// handleListExternalAccounts 返回当前用户的外部邮箱账号。
+func (s *Server) handleListExternalAccounts(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListExternalAccounts(r.Context(), currentUserID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询外部账号失败")
+		return
+	}
+	out := make([]externalAccountView, 0, len(items))
+	for _, a := range items {
+		out = append(out, toExternalView(a))
+	}
+	writeList(w, out)
+}
+
+// externalAccountRequest 是外部账号请求体(密码仅创建/更新时提交)。
+type externalAccountRequest struct {
+	Provider string `json:"provider"` // pop3 / imap
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	UseTLS   bool   `json:"use_tls"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Enabled  *bool  `json:"enabled"`
+	Folder   string `json:"folder"`
+}
+
+// handleCreateExternalAccount 添加外部邮箱账号(密码加密存储)。
+func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Request) {
+	var req externalAccountRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
+	if req.Provider != "pop3" && req.Provider != "imap" {
+		writeErr(w, http.StatusBadRequest, "协议仅支持 pop3/imap")
+		return
+	}
+	req.Host = strings.TrimSpace(req.Host)
+	if req.Host == "" || req.Username == "" || req.Password == "" {
+		writeErr(w, http.StatusBadRequest, "请填写服务器地址、账号与密码")
+		return
+	}
+	// 关联邮箱数量上限(账户级优先,全局兜底,0=不限)。
+	maxExt := 0
+	if u := s.currentUser(r); u != nil {
+		maxExt = limitValueInt(u.MaxExternalAccounts, s.cfg.Limits.MaxExternalAccounts)
+	}
+	if maxExt > 0 {
+		if list, lErr := s.store.ListExternalAccounts(r.Context(), currentUserID(r)); lErr == nil && len(list) >= maxExt {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("关联邮箱数已达上限 %d", maxExt))
+			return
+		}
+	}
+	if req.Port == 0 {
+		if req.Provider == "pop3" {
+			req.Port = 995
+		} else {
+			req.Port = 993
+		}
+	}
+	if req.Folder == "" {
+		req.Folder = "inbox"
+	}
+	enc, err := store.EncryptPassword(s.cfg.Auth.JWTSecret, req.Password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "加密密码失败")
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	a, err := s.store.CreateExternalAccount(r.Context(), currentUserID(r), &store.ExternalAccount{
+		UserID: currentUserID(r), Provider: req.Provider, Host: req.Host, Port: req.Port,
+		UseTLS: req.UseTLS, Username: req.Username, PasswordEnc: enc, Enabled: enabled, Folder: req.Folder,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存外部账号失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, toExternalView(*a))
+}
+
+// handleUpdateExternalAccount 更新外部账号(密码留空保持原密码)。
+func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的账号 ID")
+		return
+	}
+	var req externalAccountRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	uid := currentUserID(r)
+	existing, err := s.store.GetExternalAccount(r.Context(), uid, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	enc := ""
+	if req.Password != "" {
+		enc, err = store.EncryptPassword(s.cfg.Auth.JWTSecret, req.Password)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "加密密码失败")
+			return
+		}
+	}
+	enabled := existing.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	folder := req.Folder
+	if folder == "" {
+		folder = existing.Folder
+	}
+	host := req.Host
+	if host == "" {
+		host = existing.Host
+	}
+	username := req.Username
+	if username == "" {
+		username = existing.Username
+	}
+	port := req.Port
+	if port == 0 {
+		port = existing.Port
+	}
+	provider := req.Provider
+	if provider == "" {
+		provider = existing.Provider
+	}
+	if err := s.store.UpdateExternalAccount(r.Context(), uid, uid, id, &store.ExternalAccount{
+		Provider: provider, Host: host, Port: port, UseTLS: req.UseTLS,
+		Username: username, PasswordEnc: enc, Enabled: enabled, Folder: folder,
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "更新外部账号失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// handleDeleteExternalAccount 删除外部账号。
+func (s *Server) handleDeleteExternalAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的账号 ID")
+		return
+	}
+	if err := s.store.DeleteExternalAccount(r.Context(), currentUserID(r), currentUserID(r), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "账号不存在")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "删除外部账号失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// handleExternalStats 返回每外部账号的未读/总数(多账户侧栏角标)。
+func (s *Server) handleExternalStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.store.ExternalMailStats(r.Context(), currentUserID(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询外部账号统计失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+// handleFetchExternalAccount 手动拉取一次外部账号的新邮件。
+func (s *Server) handleFetchExternalAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的账号 ID")
+		return
+	}
+	uid := currentUserID(r)
+	a, err := s.store.GetExternalAccount(r.Context(), uid, id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	pass, err := store.DecryptPassword(s.cfg.Auth.JWTSecret, a.PasswordEnc)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "解密密码失败")
+		return
+	}
+	acc := &fetch.Account{
+		ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
+		UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
+		InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
+	}
+	added, err := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
+	errMsg := ""
+	if err != nil {
+		errMsg = err.Error()
+	}
+	_ = s.store.MarkExternalFetched(r.Context(), uid, a.ID, errMsg)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "拉取失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"fetched": added})
+}
+
+// handleFetchAllExternalAccounts 一键拉取当前用户全部启用的外部账号。
+func (s *Server) handleFetchAllExternalAccounts(w http.ResponseWriter, r *http.Request) {
+	uid := currentUserID(r)
+	accounts, err := s.store.ListExternalAccounts(r.Context(), uid)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询外部账号失败")
+		return
+	}
+	var total int
+	var failed []string
+	for _, a := range accounts {
+		if !a.Enabled {
+			continue
+		}
+		pass, derr := store.DecryptPassword(s.cfg.Auth.JWTSecret, a.PasswordEnc)
+		if derr != nil {
+			failed = append(failed, fmt.Sprintf("%s: 解密密码失败", a.Username))
+			_ = s.store.MarkExternalFetched(r.Context(), uid, a.ID, "解密密码失败")
+			continue
+		}
+		acc := &fetch.Account{
+			ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
+			UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
+			InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
+		}
+		added, ferr := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
+		errMsg := ""
+		if ferr != nil {
+			errMsg = ferr.Error()
+			failed = append(failed, fmt.Sprintf("%s: %s", a.Username, errMsg))
+		}
+		_ = s.store.MarkExternalFetched(r.Context(), uid, a.ID, errMsg)
+		total += added
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"fetched": total, "failed": failed})
+}

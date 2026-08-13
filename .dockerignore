@@ -1,0 +1,16 @@
+# Docker 构建忽略
+.git
+bin/
+data/
+keys/
+logs/
+docs/
+*.md
+web/node_modules/
+web/dist/
+internal/web/dist/
+.env
+.env.local
+config.yaml
+config.local.yaml
+config.docker.yaml

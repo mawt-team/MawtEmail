@@ -1,0 +1,311 @@
+// Package fetch 提供外部邮箱代收:POP3(自研最小客户端)与 IMAP(go-imap)。
+// 拉取新邮件后写入本地 Maildir 并建立索引(按 Message-ID 去重)。
+package fetch
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawtemail/mawtemail/internal/mailparse"
+	"github.com/mawtemail/mawtemail/internal/storage"
+	"github.com/mawtemail/mawtemail/internal/store"
+)
+
+// Account 是代收任务的输入(密码已解密)。
+type Account struct {
+	ID       int64
+	UserID   int64
+	Provider string // pop3 / imap
+	Host     string
+	Port     int
+	UseTLS   bool
+	Username string
+	Password string
+	Folder   string
+	// InsecureSkipVerify 为 true 时跳过 TLS 证书校验(自签名证书环境用,默认校验证书)。
+	InsecureSkipVerify bool
+}
+
+// SaveMail 把一封原始邮件写入用户 Maildir 并建立索引(按 Message-ID 去重)。
+// 返回 false 表示重复(已存在)。folder 为本地目标文件夹(inbox 等)。
+func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID int64, folder string, raw []byte, externalID int64) (bool, error) {
+	u, err := st.GetUserByID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	d, err := st.GetDomainByID(ctx, u.DomainID)
+	if err != nil {
+		return false, err
+	}
+	domainName := d.Name
+	meta, err := mailparse.Parse(raw)
+	if err != nil {
+		meta = &mailparse.Meta{Subject: "(无法解析的邮件)", Date: time.Now()}
+	}
+	// 按 Message-ID 去重(重复邮件跳过)
+	if meta.MessageID != "" {
+		if _, err := st.GetMailByMessageID(ctx, userID, meta.MessageID); err == nil {
+			return false, nil
+		}
+	}
+	// 写入收件箱(new),索引 folder 按目标
+	name, err := ms.SaveMessage(domainName, u.LocalPart, raw)
+	if err != nil {
+		return false, err
+	}
+	rel := "new/" + name
+	if err := st.IndexMail(ctx, 0, &domain.MailIndex{
+		UserID:      userID,
+		Folder:      folder,
+		MaildirRel:  rel,
+		MessageID:   mailparse.MessageIDOrDefault(meta.MessageID, "external"),
+		InReplyTo:   meta.InReplyTo,
+		References:  meta.References,
+		Subject:     meta.Subject,
+		FromAddress: meta.FromAddress,
+		FromName:    meta.FromName,
+		ToAddresses: meta.ToAddresses,
+		CcAddresses: meta.CcAddresses,
+		Date:        meta.Date,
+		SizeBytes:   int64(len(raw)),
+		BodyText:    meta.BodyText,
+		HTMLBody:    meta.HTMLBody,
+		HasAttachment: mailparse.HasAttachment(raw),
+		AttachmentNames: mailparse.AttachmentNames(raw),
+		ReceiptRequested: meta.ReceiptRequested,
+		Priority:         meta.Priority,
+		ExternalAccountID: externalID,
+	}); err != nil {
+		return false, err
+	}
+	_ = st.AdjustUsedBytes(ctx, 0, userID, int64(len(raw)))
+	return true, nil
+}
+
+// FetchOne 拉取一个外部账号的新邮件,返回新增数量。
+func FetchOne(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	switch acc.Provider {
+	case "pop3":
+		return fetchPOP3(ctx, st, ms, acc, logger)
+	case "imap":
+		return fetchIMAP(ctx, st, ms, acc, logger)
+	default:
+		return 0, fmt.Errorf("不支持的协议: %s", acc.Provider)
+	}
+}
+
+// ---- POP3 最小客户端(自研,零依赖) ----
+
+type pop3Conn struct {
+	conn net.Conn
+	br   *bufio.Reader
+}
+
+func dialPOP3(acc *Account) (*pop3Conn, error) {
+	addr := net.JoinHostPort(acc.Host, strconv.Itoa(acc.Port))
+	var conn net.Conn
+	var err error
+	if acc.UseTLS {
+		conn, err = tls.Dial("tcp", addr, &tls.Config{ServerName: acc.Host, MinVersion: tls.VersionTLS12})
+	} else {
+		conn, err = net.DialTimeout("tcp", addr, 15*time.Second)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &pop3Conn{conn: conn, br: bufio.NewReader(conn)}, nil
+}
+
+func (p *pop3Conn) cmd(line string) (string, error) {
+	if _, err := p.conn.Write([]byte(line + "\r\n")); err != nil {
+		return "", err
+	}
+	resp, err := p.br.ReadString('\n')
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(resp), nil
+}
+
+func (p *pop3Conn) close() { _ = p.conn.Close() }
+
+func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	pc, err := dialPOP3(acc)
+	if err != nil {
+		return 0, fmt.Errorf("POP3 连接失败: %w", err)
+	}
+	defer pc.close()
+
+	// 欢迎语
+	if _, err := pc.br.ReadString('\n'); err != nil {
+		return 0, fmt.Errorf("POP3 欢迎语失败: %w", err)
+	}
+	if resp, err := pc.cmd("USER " + acc.Username); err != nil || !strings.HasPrefix(resp, "+OK") {
+		return 0, fmt.Errorf("POP3 USER 失败: %s", resp)
+	}
+	if resp, err := pc.cmd("PASS " + acc.Password); err != nil || !strings.HasPrefix(resp, "+OK") {
+		return 0, errors.New("POP3 认证失败(密码错误?)")
+	}
+	if resp, err := pc.cmd("STAT"); err != nil || !strings.HasPrefix(resp, "+OK") {
+		return 0, errors.New("POP3 STAT 失败")
+	}
+	// 列出全部邮件编号
+	if resp, err := pc.cmd("LIST"); err != nil || !strings.HasPrefix(resp, "+OK") {
+		return 0, errors.New("POP3 LIST 失败")
+	}
+	var nums []int
+	for {
+		line, err := pc.br.ReadString('\n')
+		if err != nil {
+			return 0, err
+		}
+		line = strings.TrimSpace(line)
+		if line == "." {
+			break
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 1 {
+			if n, perr := strconv.Atoi(fields[0]); perr == nil {
+				nums = append(nums, n)
+			}
+		}
+	}
+	// 逐封拉取(上限 200 封/次)
+	added := 0
+	limit := len(nums)
+	if limit > 200 {
+		limit = 200
+	}
+	for _, n := range nums[:limit] {
+		if ctx.Err() != nil {
+			break
+		}
+		if resp, err := pc.cmd(fmt.Sprintf("RETR %d", n)); err != nil || !strings.HasPrefix(resp, "+OK") {
+			logger.Warn("POP3 RETR 失败", "account", acc.ID, "msg", n)
+			continue
+		}
+		var raw []byte
+		for {
+			line, err := pc.br.ReadBytes('\n')
+			if err != nil {
+				return added, err
+			}
+			// 点对结尾
+			if len(line) == 2 && line[0] == '.' && line[1] == '\n' {
+				break
+			}
+			// 转义还原:行首 ".." → "."
+			if len(line) > 0 && line[0] == '.' && line[1] == '.' {
+				line = line[1:]
+			}
+			raw = append(raw, line...)
+		}
+		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)
+		if err != nil {
+			logger.Warn("POP3 落库失败", "account", acc.ID, "error", err)
+			continue
+		}
+		if ok {
+			added++
+		}
+		// 拉取成功后删除服务器副本(避免重复;失败不影响)
+		_, _ = pc.cmd(fmt.Sprintf("DELE %d", n))
+	}
+	_, _ = pc.cmd("QUIT")
+	return added, nil
+}
+
+// ---- IMAP(go-imap/v2) ----
+
+func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	addr := net.JoinHostPort(acc.Host, strconv.Itoa(acc.Port))
+	var client *imapclient.Client
+	var err error
+	if acc.UseTLS {
+		client, err = imapclient.DialTLS(addr, &imapclient.Options{
+			TLSConfig: &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12},
+		})
+	} else {
+		client, err = imapclient.DialStartTLS(addr, &imapclient.Options{
+			TLSConfig: &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12},
+		})
+	}
+	if err != nil {
+		return 0, fmt.Errorf("IMAP 连接失败: %w", err)
+	}
+	defer client.Close()
+
+	if err := client.Login(acc.Username, acc.Password).Wait(); err != nil {
+		return 0, errors.New("IMAP 认证失败(密码错误?)")
+	}
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+		return 0, fmt.Errorf("IMAP 选择收件箱失败: %w", err)
+	}
+
+	// 拉取邮件元数据(uid + flags,最多 200 封)
+	seqset := imap.SeqSet{}
+	seqset.AddRange(1, 200)
+	fetchCmd := client.Fetch(seqset, &imap.FetchOptions{UID: true, Flags: true})
+	msgs, err := fetchCmd.Collect()
+	if err != nil {
+		return 0, fmt.Errorf("IMAP 拉取失败: %w", err)
+	}
+
+	added := 0
+	for _, m := range msgs {
+		if ctx.Err() != nil {
+			break
+		}
+		// 已读邮件跳过(代收仅新邮件)
+		seen := false
+		for _, f := range m.Flags {
+			if f == imap.FlagSeen {
+				seen = true
+				break
+			}
+		}
+		if seen {
+			continue
+		}
+		// 获取完整正文
+		bodyCmd := client.Fetch(imap.SeqSetNum(uint32(m.UID)), &imap.FetchOptions{
+			UID:         true,
+			BodySection: []*imap.FetchItemBodySection{{}},
+		})
+		bodyMsgs, err := bodyCmd.Collect()
+		if err != nil || len(bodyMsgs) == 0 {
+			continue
+		}
+		raw := bodyMsgs[0].FindBodySection(&imap.FetchItemBodySection{})
+		if len(raw) == 0 {
+			continue
+		}
+		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)
+		if err != nil {
+			logger.Warn("IMAP 落库失败", "account", acc.ID, "error", err)
+			continue
+		}
+		if ok {
+			added++
+			// 标记已读,避免下次重复拉取
+			_, _ = client.Store(imap.SeqSetNum(uint32(m.UID)), &imap.StoreFlags{
+				Op:     imap.StoreFlagsAdd,
+				Silent: true,
+				Flags:  []imap.Flag{imap.FlagSeen},
+			}, nil).Collect()
+		}
+	}
+	return added, nil
+}

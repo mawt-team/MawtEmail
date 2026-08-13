@@ -1,0 +1,585 @@
+@import "tailwindcss";
+
+/*
+ * 主题系统(方案 G):Tailwind 色板(ink-* / accent-*)间接引用运行时变量 --t-*。
+ * 视觉语言 = DBX 黑白极简:单色主色系、1px 细边框分层、无阴影。
+ * :root 为亮色(默认),:root[data-theme="dark"] 覆盖为暗色。
+ * 令牌值唯一事实来源:docs/FRONTEND_SPEC.md §2(管理端工程按同一张表实现)。
+ */
+@theme {
+  --color-ink-950: var(--t-ink-950);
+  --color-ink-900: var(--t-ink-900);
+  --color-ink-850: var(--t-ink-850);
+  --color-ink-800: var(--t-ink-800);
+  --color-ink-700: var(--t-ink-700);
+  --color-ink-600: var(--t-ink-600);
+  --color-ink-500: var(--t-ink-500);
+  --color-ink-400: var(--t-ink-400);
+  --color-ink-300: var(--t-ink-300);
+  --color-ink-200: var(--t-ink-200);
+  --color-ink-100: var(--t-ink-100);
+  --color-accent-600: var(--t-accent-600);
+  --color-accent-500: var(--t-accent-500);
+  --color-accent-400: var(--t-accent-400);
+  --color-accent-300: var(--t-accent-300);
+  --color-on-accent: var(--t-on-accent);
+  --color-danger: var(--t-danger);
+  --color-unread: var(--t-unread);
+
+  /* 卡片圆角令牌(供 rounded-card;随圆角样式偏好被 data-radius 覆盖) */
+  --radius-card: 10px;
+}
+
+/* 亮色主题(默认):纯白纸面,黑主色 */
+:root {
+  --t-ink-950: #fafafa;
+  --t-ink-900: #ffffff;
+  --t-ink-850: #f5f5f5;
+  --t-ink-800: #f0f0f0;
+  --t-ink-700: #e5e5e5;
+  --t-ink-600: #d4d4d4;
+  --t-ink-500: #737373;
+  --t-ink-400: #a3a3a3;
+  --t-ink-300: #525252;
+  --t-ink-200: #404040;
+  --t-ink-100: #171717;
+  --t-accent-600: #000000;
+  --t-accent-500: #171717;
+  --t-accent-400: #262626;
+  --t-accent-300: #525252;
+  --t-on-accent: #ffffff;
+  --t-danger: #dc2626;
+  --t-unread: #ef4444;
+}
+
+/* 暗色主题:近黑底,白主色(反转) */
+:root[data-theme="dark"] {
+  --t-ink-950: #0a0a0a;
+  --t-ink-900: #111111;
+  --t-ink-850: #1a1a1a;
+  --t-ink-800: #202020;
+  --t-ink-700: #262626;
+  --t-ink-600: #3f3f46;
+  --t-ink-500: #525252;
+  --t-ink-400: #71717a;
+  --t-ink-300: #a1a1aa;
+  --t-ink-200: #d4d4d8;
+  --t-ink-100: #fafafa;
+  --t-accent-600: #ffffff;
+  --t-accent-500: #fafafa;
+  --t-accent-400: #e5e5e5;
+  --t-accent-300: #a1a1aa;
+  --t-on-accent: #0a0a0a;
+  --t-danger: #f87171;
+  --t-unread: #ef4444;
+}
+
+/*
+ * 配色主题(data-accent):只改主色与可选表面色调,保持单色系视觉语言。
+ * 雾灰/钛灰为灰调表面变体;钴蓝/青绿/暖黄/樱粉为彩色主色变体。
+ */
+:root[data-accent="fog"] {
+  --t-ink-950: #f3f4f6;
+  --t-ink-900: #fafafa;
+  --t-ink-850: #eceef1;
+  --t-ink-800: #e4e7eb;
+  --t-ink-700: #dde0e5;
+  --t-accent-600: #1f2937;
+  --t-accent-500: #374151;
+  --t-accent-400: #4b5563;
+  --t-accent-300: #6b7280;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="titanium"] {
+  --t-ink-950: #e9ebee;
+  --t-ink-900: #f4f5f7;
+  --t-ink-850: #e2e4e8;
+  --t-ink-800: #d9dce1;
+  --t-ink-700: #cfd3d9;
+  --t-accent-600: #2f3640;
+  --t-accent-500: #454e5c;
+  --t-accent-400: #5a6472;
+  --t-accent-300: #78828f;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="cobalt"] {
+  --t-accent-600: #1d4ed8;
+  --t-accent-500: #2563eb;
+  --t-accent-400: #3b82f6;
+  --t-accent-300: #60a5fa;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="teal"] {
+  --t-accent-600: #0f766e;
+  --t-accent-500: #0d9488;
+  --t-accent-400: #14b8a6;
+  --t-accent-300: #2dd4bf;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="amber"] {
+  --t-accent-600: #92400e;
+  --t-accent-500: #b45309;
+  --t-accent-400: #d97706;
+  --t-accent-300: #f59e0b;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="sakura"] {
+  --t-accent-600: #be185d;
+  --t-accent-500: #db2777;
+  --t-accent-400: #ec4899;
+  --t-accent-300: #f472b6;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="graphite"] {
+  --t-ink-950: #f4f4f5;
+  --t-ink-900: #fafafa;
+  --t-ink-850: #ededee;
+  --t-ink-800: #e5e5e6;
+  --t-ink-700: #d8d8da;
+  --t-accent-600: #1c1917;
+  --t-accent-500: #292524;
+  --t-accent-400: #44403c;
+  --t-accent-300: #78716c;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="navy"] {
+  --t-accent-600: #1e3a8a;
+  --t-accent-500: #1d4ed8;
+  --t-accent-400: #3b82f6;
+  --t-accent-300: #93c5fd;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="sky"] {
+  --t-accent-600: #075985;
+  --t-accent-500: #0369a1;
+  --t-accent-400: #0284c7;
+  --t-accent-300: #38bdf8;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="forest"] {
+  --t-accent-600: #14532d;
+  --t-accent-500: #15803d;
+  --t-accent-400: #16a34a;
+  --t-accent-300: #4ade80;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="lime"] {
+  --t-accent-600: #3f6212;
+  --t-accent-500: #4d7c0f;
+  --t-accent-400: #65a30d;
+  --t-accent-300: #a3e635;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="orange"] {
+  --t-accent-600: #9a3412;
+  --t-accent-500: #c2410c;
+  --t-accent-400: #ea580c;
+  --t-accent-300: #fb923c;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="rose"] {
+  --t-accent-600: #9f1239;
+  --t-accent-500: #be123c;
+  --t-accent-400: #e11d48;
+  --t-accent-300: #fb7185;
+  --t-on-accent: #ffffff;
+}
+:root[data-accent="violet"] {
+  --t-accent-600: #5b21b6;
+  --t-accent-500: #6d28d9;
+  --t-accent-400: #7c3aed;
+  --t-accent-300: #a78bfa;
+  --t-on-accent: #ffffff;
+}
+
+/* 暗色下的配色主题:主色提亮,主按钮文字转黑保证对比度 */
+:root[data-theme="dark"][data-accent="fog"],
+:root[data-theme="dark"][data-accent="titanium"] {
+  --t-ink-950: #0b0c0e;
+  --t-ink-900: #131417;
+  --t-ink-850: #1a1c20;
+  --t-ink-800: #22242a;
+  --t-ink-700: #292c33;
+}
+:root[data-theme="dark"][data-accent="cobalt"] {
+  --t-accent-600: #93c5fd;
+  --t-accent-500: #60a5fa;
+  --t-accent-400: #3b82f6;
+  --t-accent-300: #bfdbfe;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="teal"] {
+  --t-accent-600: #5eead4;
+  --t-accent-500: #2dd4bf;
+  --t-accent-400: #14b8a6;
+  --t-accent-300: #99f6e4;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="amber"] {
+  --t-accent-600: #fcd34d;
+  --t-accent-500: #fbbf24;
+  --t-accent-400: #f59e0b;
+  --t-accent-300: #fde68a;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="sakura"] {
+  --t-accent-600: #f9a8d4;
+  --t-accent-500: #f472b6;
+  --t-accent-400: #ec4899;
+  --t-accent-300: #fbcfe8;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="graphite"] {
+  --t-ink-950: #0c0c0e;
+  --t-ink-900: #141416;
+  --t-ink-850: #1b1b1e;
+  --t-ink-800: #232326;
+  --t-ink-700: #2b2b2f;
+  --t-accent-600: #e7e5e4;
+  --t-accent-500: #d6d3d1;
+  --t-accent-400: #a8a29e;
+  --t-accent-300: #78716c;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="navy"] {
+  --t-accent-600: #bfdbfe;
+  --t-accent-500: #93c5fd;
+  --t-accent-400: #60a5fa;
+  --t-accent-300: #dbeafe;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="sky"] {
+  --t-accent-600: #bae6fd;
+  --t-accent-500: #7dd3fc;
+  --t-accent-400: #38bdf8;
+  --t-accent-300: #e0f2fe;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="forest"] {
+  --t-accent-600: #bbf7d0;
+  --t-accent-500: #86efac;
+  --t-accent-400: #4ade80;
+  --t-accent-300: #dcfce7;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="lime"] {
+  --t-accent-600: #d9f99d;
+  --t-accent-500: #bef264;
+  --t-accent-400: #a3e635;
+  --t-accent-300: #ecfccb;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="orange"] {
+  --t-accent-600: #fed7aa;
+  --t-accent-500: #fdba74;
+  --t-accent-400: #fb923c;
+  --t-accent-300: #ffedd5;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="rose"] {
+  --t-accent-600: #fecdd3;
+  --t-accent-500: #fda4af;
+  --t-accent-400: #fb7185;
+  --t-accent-300: #ffe4e6;
+  --t-on-accent: #0a0a0a;
+}
+:root[data-theme="dark"][data-accent="violet"] {
+  --t-accent-600: #ddd6fe;
+  --t-accent-500: #c4b5fd;
+  --t-accent-400: #a78bfa;
+  --t-accent-300: #ede9fe;
+  --t-on-accent: #0a0a0a;
+}
+
+/*
+ * 圆角样式(data-radius):小圆角为方案 G 基线(默认);无圆角全部归零,大圆角整体放大。
+ * 覆盖 Tailwind --radius-* 运行时变量,rounded-* 工具类自动跟随。
+ */
+:root[data-radius="none"] {
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+  --radius-card: 0;
+}
+:root[data-radius="large"] {
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+  --radius-3xl: 1.75rem;
+  --radius-4xl: 2.25rem;
+  --radius-card: 14px;
+}
+
+/*
+ * 界面字号(data-font-size):标准(medium)=16px 浏览器默认,不写规则;
+ * 其余档位整体缩放 rem 字号(间距/圆角随同缩放,与主流邮件客户端一致)。
+ */
+:root[data-font-size="small"] {
+  font-size: 14px;
+}
+:root[data-font-size="large"] {
+  font-size: 18px;
+}
+:root[data-font-size="xlarge"] {
+  font-size: 20px;
+}
+
+/* 界面字体(data-font):mawt 为默认 Inter 栈,不写规则 */
+:root[data-font="system"] body {
+  font-family:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", Roboto, sans-serif;
+}
+:root[data-font="serif"] body {
+  font-family:
+    Georgia, "Times New Roman", "Songti SC", "SimSun", "Microsoft YaHei",
+    serif;
+}
+:root[data-font="mono"] body {
+  font-family:
+    ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Courier New",
+    monospace;
+}
+
+/* 中文字体(随系统安装,未安装时回退到无衬线/衬线栈) */
+:root[data-font="yahei"] body {
+  font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", sans-serif;
+}
+:root[data-font="simsun"] body {
+  font-family: "SimSun", "宋体", "Songti SC", serif;
+}
+:root[data-font="simhei"] body {
+  font-family: "SimHei", "黑体", "Heiti SC", sans-serif;
+}
+:root[data-font="kaiti"] body {
+  font-family: "KaiTi", "楷体", "STKaiti", "Kaiti SC", serif;
+}
+:root[data-font="fangsong"] body {
+  font-family: "FangSong", "仿宋", "STFangsong", serif;
+}
+:root[data-font="dengxian"] body {
+  font-family: "DengXian", "等线", "Microsoft YaHei", sans-serif;
+}
+:root[data-font="stxihei"] body {
+  font-family: "STXihei", "华文细黑", "PingFang SC", sans-serif;
+}
+:root[data-font="stkaiti"] body {
+  font-family: "STKaiti", "华文楷体", "KaiTi", serif;
+}
+:root[data-font="stsong"] body {
+  font-family: "STSong", "华文宋体", "SimSun", serif;
+}
+
+/* 西文字体(随系统安装,未安装时回退到系统无衬线) */
+:root[data-font="segoe"] body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+:root[data-font="arial"] body {
+  font-family: Arial, Helvetica, sans-serif;
+}
+:root[data-font="calibri"] body {
+  font-family: Calibri, "Segoe UI", sans-serif;
+}
+:root[data-font="cambria"] body {
+  font-family: Cambria, Georgia, serif;
+}
+:root[data-font="georgia"] body {
+  font-family: Georgia, "Times New Roman", serif;
+}
+:root[data-font="times"] body {
+  font-family: "Times New Roman", Times, serif;
+}
+:root[data-font="verdana"] body {
+  font-family: Verdana, Geneva, sans-serif;
+}
+:root[data-font="tahoma"] body {
+  font-family: Tahoma, Geneva, sans-serif;
+}
+:root[data-font="trebuchet"] body {
+  font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+}
+:root[data-font="impact"] body {
+  font-family: Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif;
+}
+:root[data-font="garamond"] body {
+  font-family: Garamond, "Palatino Linotype", serif;
+}
+:root[data-font="palatino"] body {
+  font-family: "Palatino Linotype", "Book Antiqua", Palatino, serif;
+}
+:root[data-font="franklin"] body {
+  font-family: "Franklin Gothic Medium", "Arial Narrow", Arial, sans-serif;
+}
+
+/* 等宽字体(代码风;mono 为基础等宽,MawtEmail 默认字体) */
+:root[data-font="consolas"] body {
+  font-family: Consolas, "Courier New", monospace;
+}
+:root[data-font="courier"] body {
+  font-family: "Courier New", Courier, monospace;
+}
+:root[data-font="lucida"] body {
+  font-family: "Lucida Console", Monaco, monospace;
+}
+:root[data-font="cascadia"] body {
+  font-family: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+}
+
+/* 配色主题色板(外观设置页选色用,颜色唯一来源仍在本文件) */
+.accent-chip[data-chip="snow"] {
+  background: #171717;
+}
+.accent-chip[data-chip="fog"] {
+  background: #374151;
+}
+.accent-chip[data-chip="titanium"] {
+  background: #454e5c;
+}
+.accent-chip[data-chip="cobalt"] {
+  background: #2563eb;
+}
+.accent-chip[data-chip="teal"] {
+  background: #0d9488;
+}
+.accent-chip[data-chip="amber"] {
+  background: #b45309;
+}
+.accent-chip[data-chip="sakura"] {
+  background: #db2777;
+}
+.accent-chip[data-chip="graphite"] {
+  background: #292524;
+}
+.accent-chip[data-chip="navy"] {
+  background: #1d4ed8;
+}
+.accent-chip[data-chip="sky"] {
+  background: #0369a1;
+}
+.accent-chip[data-chip="forest"] {
+  background: #15803d;
+}
+.accent-chip[data-chip="lime"] {
+  background: #4d7c0f;
+}
+.accent-chip[data-chip="orange"] {
+  background: #c2410c;
+}
+.accent-chip[data-chip="rose"] {
+  background: #be123c;
+}
+.accent-chip[data-chip="violet"] {
+  background: #6d28d9;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ink-950);
+  color: var(--color-ink-200);
+  font-family:
+    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* 主题过渡:切换时平滑变色 */
+:root,
+:root[data-theme="dark"] {
+  transition: color-scheme 0.2s ease;
+}
+:root {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* 细滚动条 */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-ink-600);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink-500);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 邮件正文内嵌 HTML 的排版 */
+.mail-body {
+  line-height: 1.8;
+  word-break: break-word;
+}
+.mail-body a {
+  color: var(--color-accent-400);
+}
+.mail-body img {
+  max-width: 100%;
+}
+.mail-body pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+  background: var(--color-ink-850);
+  border-radius: 0.5rem;
+}
+/* 暗色主题下邮件正文适配:外发 HTML 常带白底,强制融入主题 */
+:root[data-theme="dark"] .mail-body {
+  color: var(--color-ink-100);
+}
+:root[data-theme="dark"] .mail-body * {
+  background-color: transparent !important;
+  color: var(--color-ink-100) !important;
+  border-color: var(--color-ink-700) !important;
+}
+:root[data-theme="dark"] .mail-body img {
+  filter: brightness(0.9);
+}
+
+/* 移动端响应式(简化版):≤768px 单栏布局
+   - 左侧账户/文件夹栏隐藏
+   - 中栏列表占满宽度
+   - 详情栏全屏覆盖(选中邮件时可见) */
+@media (max-width: 768px) {
+  aside {
+    display: none;
+  }
+  .flex.w-\[400px\] {
+    width: 100% !important;
+  }
+  .mail-detail-pane {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .topbar-actions {
+    display: none;
+  }
+}
+
+/* 富文本编辑器占位符 */
+.compose-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-ink-400);
+  pointer-events: none;
+}

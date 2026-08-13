@@ -1,0 +1,296 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Mail, ArrowRight, UserPlus } from "lucide-react";
+import { api, type Me } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
+import { Button, Input, Spinner } from "@/components/ui";
+import CaptchaField from "@/components/CaptchaField";
+import { useI18n } from "@/i18n";
+
+interface PublicConfig {
+  registration_open: boolean;
+  require_verify: boolean;
+  require_trusted_email: boolean;
+  require_approval: boolean;
+  login_captcha: boolean;
+  register_captcha: boolean;
+  primary_domain: string;
+}
+
+interface RegisterResp {
+  token?: string;
+  refresh_token?: string;
+  user?: Me;
+}
+
+// buildEmail 拼接账号与 @主域名后缀;用户输入完整邮箱(含 @,如白名单外的外部域名)时直接采用。
+function buildEmail(local: string, domain: string): string {
+  const v = local.trim();
+  if (!v) return "";
+  if (v.includes("@")) return v;
+  return domain ? `${v}@${domain}` : v;
+}
+
+// Register 注册页:开放注册时允许新用户自助创建账号;
+// 默认注册本服务器主域名邮箱(账号输入 + @后缀),也支持直接输入完整邮箱;
+// 邮箱验证(验证码)与人机验证按管理端开关渲染。
+export default function Register() {
+  const navigate = useNavigate();
+  const setSession = useAuthStore((s) => s.setSession);
+  const { t, lang } = useI18n();
+  const [cfg, setCfg] = useState<PublicConfig | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
+  const [trustedEmail, setTrustedEmail] = useState("");
+  const [pending, setPending] = useState(false);
+  const [captchaId, setCaptchaId] = useState("");
+  const [captchaCode, setCaptchaCode] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [codeSent, setCodeSent] = useState(false);
+  const [capNonce, setCapNonce] = useState(0);
+
+  useEffect(() => {
+    api
+      .get<PublicConfig>("/public/config")
+      .then(setCfg)
+      .catch(() => setCfg({ registration_open: false, require_verify: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "" }));
+  }, []);
+
+  // 发送验证码倒计时
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  async function sendCode() {
+    setError("");
+    const trusted = trustedEmail.trim();
+    if (!trusted) {
+      setError(t("register.need_trusted"));
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.post("/auth/verify-code", {
+        trusted_email: trusted,
+        lang,
+        captcha_id: captchaId,
+        captcha_code: captchaCode,
+      });
+      setCodeSent(true);
+      setCooldown(60);
+      // 验证码已消费,重挂载人机验证组件换一张新图
+      if (cfg?.register_captcha) {
+        setCaptchaCode("");
+        setCapNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("register.send_failed"));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (password !== confirm) {
+      setError(t("register.mismatch"));
+      return;
+    }
+    setLoading(true);
+    try {
+      const resp = await api.post<RegisterResp & { pending?: boolean }>("/auth/register", {
+        email: buildEmail(email, cfg?.primary_domain ?? ""),
+        password,
+        trusted_email: trustedEmail.trim(),
+        code,
+        lang,
+        captcha_id: captchaId,
+        captcha_code: captchaCode,
+      });
+      if (resp.pending) {
+        setPending(true);
+        return;
+      }
+      if (resp.token && resp.refresh_token && resp.user) {
+        setSession(resp.token, resp.refresh_token, resp.user);
+        navigate("/", { replace: true });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("register.failed"));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="relative flex h-full items-center justify-center bg-ink-950">
+      <div className="w-full max-w-sm px-6">
+        <div className="mb-8 flex flex-col items-center gap-4">
+          <div className="flex size-12 items-center justify-center rounded-xl bg-accent-500">
+            <Mail className="size-6 text-on-accent" />
+          </div>
+          <div className="text-center">
+            <h1 className="text-2xl font-bold tracking-tight text-ink-100">MawtEmail</h1>
+            <p className="mt-1 text-sm text-ink-400">{t("register.title")}</p>
+          </div>
+        </div>
+
+        {cfg !== null && !cfg.registration_open ? (
+          <div className="rounded-xl border border-ink-700 bg-ink-900 p-6 text-center">
+            <p className="text-sm text-ink-200">{t("register.closed")}</p>
+            <button
+              onClick={() => navigate("/login")}
+              className="mt-4 text-xs text-ink-400 hover:text-ink-100 cursor-pointer"
+            >
+              {t("register.to_login")}
+            </button>
+          </div>
+        ) : pending ? (
+          <div className="rounded-xl border border-ink-700 bg-ink-900 p-6 text-center">
+            <p className="text-sm text-ink-200">{t("register.pending")}</p>
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="mt-4 text-xs text-ink-400 hover:text-ink-100 cursor-pointer"
+            >
+              {t("register.to_login")}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="space-y-4 rounded-xl border border-ink-700 bg-ink-900 p-6">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("login.email")}</label>
+              {(() => {
+                const domain = cfg?.primary_domain ?? "";
+                const showSuffix = domain !== "" && !email.includes("@");
+                return (
+                  <div className="flex items-stretch gap-0 overflow-hidden rounded-lg border border-ink-700 bg-ink-950 focus-within:border-accent-500">
+                    <Input
+                      type="text"
+                      required
+                      autoFocus
+                      placeholder={domain ? t("login.account_ph") : "you@example.com"}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="border-0 bg-transparent shadow-none focus:ring-0"
+                    />
+                    {showSuffix && (
+                      <span className="flex select-none items-center whitespace-nowrap border-l border-ink-700 px-3 text-sm text-ink-400">
+                        @{domain}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+            <p className="-mt-2 text-[11px] text-ink-500">{t("register.account_rule")}</p>
+            {cfg?.require_trusted_email && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.trusted_email")}</label>
+                <Input
+                  type="email"
+                  required
+                  placeholder={t("register.trusted_email_ph")}
+                  value={trustedEmail}
+                  onChange={(e) => setTrustedEmail(e.target.value)}
+                />
+                <p className="mt-1 text-[11px] text-ink-500">{t("register.trusted_email_desc")}</p>
+              </div>
+            )}
+            {cfg?.require_trusted_email && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.code")}</label>
+                <div className="flex gap-2">
+                  <Input
+                    required
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="000000"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cooldown > 0 || loading}
+                    onClick={sendCode}
+                    className="shrink-0"
+                  >
+                    {cooldown > 0 ? `${cooldown}s` : codeSent ? t("register.resend") : t("register.send_code")}
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("login.password")}</label>
+              <Input
+                type="password"
+                required
+                minLength={8}
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.confirm")}</label>
+              <Input
+                type="password"
+                required
+                minLength={8}
+                placeholder="••••••••"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+              />
+            </div>
+            {cfg?.register_captcha && (
+              <CaptchaField
+                key={capNonce}
+                captchaId={captchaId}
+                captchaCode={captchaCode}
+                onChange={(id, code2) => {
+                  setCaptchaId(id);
+                  setCaptchaCode(code2);
+                }}
+              />
+            )}
+
+            {error && (
+              <div className="rounded-lg border border-danger/20 bg-danger/10 px-3 py-2 text-xs text-danger">
+                {error}
+              </div>
+            )}
+
+            <Button type="submit" disabled={loading} className="w-full py-2.5">
+              {loading ? (
+                <Spinner className="size-4 border-on-accent/40 border-t-on-accent" />
+              ) : (
+                <><UserPlus className="size-4" /> {t("register.submit")}</>
+              )}
+            </Button>
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="w-full text-center text-xs text-ink-400 hover:text-ink-100 cursor-pointer"
+            >
+              {t("register.to_login")}
+            </button>
+          </form>
+        )}
+
+        <p className="mt-6 text-center text-xs text-ink-500">
+          {t("login.footer")} <ArrowRight className="inline size-3" />
+        </p>
+      </div>
+    </div>
+  );
+}

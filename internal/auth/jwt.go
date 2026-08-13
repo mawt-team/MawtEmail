@@ -1,0 +1,153 @@
+// JWT(HS256)自研实现:签发、校验、刷新。
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// 令牌有效期:访问令牌 2 小时,刷新令牌 30 天,2FA 预令牌 5 分钟。
+const (
+	AccessTTL  = 2 * time.Hour
+	RefreshTTL = 30 * 24 * time.Hour
+	TwoFA_TTL  = 5 * time.Minute
+)
+
+// ErrInvalidToken 表示令牌无效或已过期。
+var ErrInvalidToken = errors.New("令牌无效或已过期")
+
+// Claims 是 JWT 载荷。
+type Claims struct {
+	UserID    int64  `json:"uid"`
+	Email     string `json:"email"`
+	IsAdmin   bool   `json:"admin,omitempty"`
+	TokenType string `json:"typ"` // access / refresh
+	ExpiresAt int64  `json:"exp"` // Unix 秒
+	JTI       string `json:"jti,omitempty"` // 随机令牌 ID(区分会话/防重放)
+}
+
+// Issuer 负责令牌签发与校验。
+type Issuer struct {
+	secret []byte
+}
+
+// NewIssuer 创建令牌签发器。
+func NewIssuer(secret string) *Issuer {
+	return &Issuer{secret: []byte(secret)}
+}
+
+// Sign 签发指定类型令牌。
+func (i *Issuer) Sign(c Claims) (string, error) {
+	c.ExpiresAt = time.Now().Add(ttlFor(c.TokenType)).Unix()
+	// 每次签发携带随机 jti:同一用户同时段多次登录生成不同刷新令牌,
+	// 避免会话登记唯一键冲突,并支持按会话撤销。
+	if c.JTI == "" {
+		c.JTI = randomJTI()
+	}
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	seg := header + "." + base64.RawURLEncoding.EncodeToString(payload)
+	sig := i.sign(seg)
+	return seg + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+// randomJTI 生成 16 字节随机令牌 ID(hex)。
+func randomJTI() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano()) // 降级:纳秒时间戳
+	}
+	return hex.EncodeToString(b)
+}
+
+// IssuePair 签发访问令牌 + 刷新令牌。
+func (i *Issuer) IssuePair(userID int64, email string, isAdmin bool) (access, refresh string, err error) {
+	access, err = i.Sign(Claims{UserID: userID, Email: email, IsAdmin: isAdmin, TokenType: "access"})
+	if err != nil {
+		return "", "", err
+	}
+	refresh, err = i.Sign(Claims{UserID: userID, Email: email, TokenType: "refresh"})
+	return access, refresh, err
+}
+
+// Issue2FA 签发短期 2FA 预令牌(密码已通过、待校验动态码)。
+func (i *Issuer) Issue2FA(userID int64, email string) (string, error) {
+	return i.Sign(Claims{UserID: userID, Email: email, TokenType: Token2FA})
+}
+
+// Verify 校验令牌并返回载荷。
+func (i *Issuer) Verify(token string) (*Claims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, ErrInvalidToken
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	if !hmac.Equal(i.sign(parts[0]+"."+parts[1]), sig) {
+		return nil, ErrInvalidToken
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+	var c Claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return nil, ErrInvalidToken
+	}
+	if c.ExpiresAt < time.Now().Unix() {
+		return nil, ErrInvalidToken
+	}
+	return &c, nil
+}
+
+// Refresh 用刷新令牌换取新的访问令牌(刷新令牌本身不可续期,到期需重新登录)。
+func (i *Issuer) Refresh(refresh string) (string, error) {
+	c, err := i.Verify(refresh)
+	if err != nil {
+		return "", ErrInvalidToken
+	}
+	if c.TokenType != "refresh" {
+		return "", ErrInvalidToken
+	}
+	return i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "access"})
+}
+
+func (i *Issuer) sign(data string) []byte {
+	h := hmac.New(sha256.New, i.secret)
+	_, _ = h.Write([]byte(data))
+	return h.Sum(nil)
+}
+
+func ttlFor(tokenType string) time.Duration {
+	switch tokenType {
+	case "refresh":
+		return RefreshTTL
+	case Token2FA:
+		return TwoFA_TTL
+	}
+	return AccessTTL
+}
+
+// TokenType 常量,便于调用方判断。
+const (
+	TokenAccess  = "access"
+	TokenRefresh = "refresh"
+	Token2FA     = "2fa"
+)
+
+// 校验令牌类型辅助。
+func IsAccessToken(c *Claims) bool { return c != nil && c.TokenType == TokenAccess }
+func Is2FAToken(c *Claims) bool    { return c != nil && c.TokenType == Token2FA }

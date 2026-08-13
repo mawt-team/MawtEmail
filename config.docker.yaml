@@ -1,0 +1,40 @@
+# MawtEmail 容器内基础配置。
+# 所有敏感/环境相关配置通过 MAWT_* 环境变量注入(docker-compose 见 .env 与 compose 文件)。
+http:
+  addr: ":52100"
+  health_addr: ":52101"
+  admin_addr: ":52102"
+smtp:
+  inbound_addr: ":25"
+  submit_addr: ":587"
+  smtps_addr: ":465"
+  imaps_addr: ":993"
+  hostname: "mail.example.com"
+  tls_cert: "./keys/cert.pem"
+  tls_key: "./keys/key.pem"
+database:
+  dsn: "postgres://postgres:changeme@postgres:5432/mawtemail?sslmode=disable"
+storage:
+  maildir_path: "./data/maildir"
+auth:
+  jwt_secret: "changeme-generate-with-openssl-rand-hex-32"
+server:
+  public_url: "https://mail.example.com"
+  # 启动时自动确保该主域存在(也可用环境变量 MAWT_DOMAIN 覆盖)
+  primary_domain: "example.com"
+dkim:
+  enabled: true
+  selector: "mawtemail"
+  private_key_file: "./keys/dkim.pem"
+# 容量与用量上限(0=不限制)
+limits:
+  default_user_quota_bytes: 53687091200   # 新用户默认邮箱容量,默认 50GiB;0=不限
+  max_group_recipients: 400               # 单封邮件收件人总数上限;0=不限
+  max_external_accounts: 0                # 单用户可关联外部邮箱数;0=不限
+  max_attachment_bytes: 26214400          # 单个附件大小上限,默认 25MiB;0=不限
+  cloud_max_file_bytes: 209715200       # 云文件单文件上限,默认 200MiB;0=不限
+  cloud_quota_bytes: 0                  # 单用户云空间总配额;0=不限
+  max_devices: 0                        # 单用户并发登录设备数;0=不限
+  mail_recovery_days: 30                # 彻底删除后的可恢复天数;0=立即物理删除
+
+migrations_dir: "./migrations"
