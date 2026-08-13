@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Mail, ArrowRight, KeyRound, Languages, ShieldCheck } from "lucide-react";
+import { ArrowRight, KeyRound, Languages, ShieldCheck } from "lucide-react";
 import { api, type Me } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
@@ -42,6 +42,8 @@ export default function Login() {
   const qc = useQueryClient();
   const setSession = useAuthStore((s) => s.setSession);
   const brandName = useBrand((s) => s.siteName);
+  // 品牌图标(管理端「站点品牌」设置)未配置时用默认统一 Logo
+  const brandLogo = useBrand((s) => s.favicon) || "/logo.png";
   const { t, lang, setLang } = useI18n();
   // 登录方式:password=密码登录 code=验证码登录
   const [mode, setMode] = useState<"password" | "code">("password");
@@ -216,9 +218,7 @@ export default function Login() {
       <div className="w-full max-w-sm px-6">
         {/* Logo */}
         <div className="mb-8 flex flex-col items-center gap-4">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-accent-500">
-            <Mail className="size-6 text-on-accent" />
-          </div>
+          <img src={brandLogo} alt={brandName} className="size-12 rounded-xl object-cover" />
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-ink-100">
               {brandName}

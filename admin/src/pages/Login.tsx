@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Mail, ArrowRight, ShieldCheck, Languages } from "lucide-react";
+import { ArrowRight, ShieldCheck, Languages } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore, type User } from "@/store/auth";
 import { useBrand } from "@/store/brand";
@@ -29,6 +29,8 @@ export default function Login() {
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
   const brandName = useBrand((s) => s.siteName);
+  // 品牌图标(管理端「站点品牌」设置)未配置时用默认统一 Logo
+  const brandLogo = useBrand((s) => s.favicon) || "/logo.png";
   const { t, lang, setLang } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -81,9 +83,7 @@ export default function Login() {
       </button>
       <div className="w-full max-w-sm px-6">
         <div className="mb-8 flex flex-col items-center gap-4">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-accent-500">
-            <Mail className="size-6 text-on-accent" />
-          </div>
+          <img src={brandLogo} alt={brandName} className="size-12 rounded-xl object-cover" />
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-ink-100">{brandName}</h1>
             <p className="mt-1 text-sm text-ink-400">{t("login.subtitle")}</p>

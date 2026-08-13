@@ -15,18 +15,16 @@ interface BrandState {
 
 function applyBrand(name: string, favicon: string) {
   document.title = name;
+  // 未配置品牌图标时保留 index.html 默认图标(统一 Logo),不删除
+  if (!favicon) return;
   const link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (favicon) {
-    if (link) {
-      link.href = favicon;
-    } else {
-      const el = document.createElement("link");
-      el.rel = "icon";
-      el.href = favicon;
-      document.head.appendChild(el);
-    }
-  } else if (link) {
-    link.remove();
+  if (link) {
+    link.href = favicon;
+  } else {
+    const el = document.createElement("link");
+    el.rel = "icon";
+    el.href = favicon;
+    document.head.appendChild(el);
   }
 }
 

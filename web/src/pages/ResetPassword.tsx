@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Mail, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { api } from "@/api/client";
 import { useBrand } from "@/store/brand";
 import { Button, Input, Spinner } from "@/components/ui";
@@ -10,6 +10,8 @@ import { useI18n } from "@/i18n";
 export default function ResetPassword() {
   const { t } = useI18n();
   const brandName = useBrand((s) => s.siteName);
+  // 品牌图标(管理端「站点品牌」设置)未配置时用默认统一 Logo
+  const brandLogo = useBrand((s) => s.favicon) || "/logo.png";
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
@@ -35,9 +37,7 @@ export default function ResetPassword() {
     <div className="flex h-full items-center justify-center bg-ink-950">
       <div className="w-full max-w-sm px-6">
         <div className="mb-8 flex flex-col items-center gap-4">
-          <div className="flex size-12 items-center justify-center rounded-xl bg-accent-500">
-            <Mail className="size-6 text-on-accent" />
-          </div>
+          <img src={brandLogo} alt={brandName} className="size-12 rounded-xl object-cover" />
           <h1 className="text-2xl font-bold tracking-tight text-ink-100">{brandName}</h1>
           <p className="text-sm text-ink-400">{t("login.reset_title")}</p>
         </div>

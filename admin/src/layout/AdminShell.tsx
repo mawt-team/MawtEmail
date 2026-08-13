@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { LayoutDashboard, Globe, Users, Send, FileBarChart, ShieldCheck, Activity, ShieldAlert, Mail, Sun, Moon, Languages, LogOut, Settings2, MailOpen, Palette, FileText, Tags, Megaphone } from "lucide-react";
+import { LayoutDashboard, Globe, Users, Send, FileBarChart, ShieldCheck, Activity, ShieldAlert, Sun, Moon, Languages, LogOut, Settings2, MailOpen, Palette, FileText, Tags, Megaphone } from "lucide-react";
 import { cn } from "@/components/ui";
 import { api } from "@/api/client";
 import AppearancePanel from "@/components/AppearancePanel";
@@ -18,6 +18,8 @@ export default function AdminShell() {
   const permissions = useAuthStore((s) => s.permissions);
   const appearance = useThemeStore();
   const brandName = useBrand((s) => s.siteName);
+  // 品牌图标(管理端「站点品牌」设置)未配置时用默认统一 Logo
+  const brandLogo = useBrand((s) => s.favicon) || "/logo.png";
   const { t, lang, setLang } = useI18n();
   const navigate = useNavigate();
   // 头像(data URL,来自 user_prefs.avatar)与头像菜单
@@ -64,9 +66,7 @@ export default function AdminShell() {
     <div className="flex h-full flex-col">
       {/* 顶栏 */}
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-ink-700 bg-ink-900 px-4">
-        <div className="flex size-7 items-center justify-center rounded-lg bg-accent-500">
-          <Mail className="size-4 text-on-accent" />
-        </div>
+        <img src={brandLogo} alt={brandName} className="size-7 rounded-lg object-cover" />
         <div className="text-sm font-semibold text-ink-100">{brandName}</div>
         <div className="text-xs text-ink-400">{t("shell.title")}</div>
         <div className="ml-auto flex items-center gap-1">
