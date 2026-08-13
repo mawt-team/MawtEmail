@@ -104,7 +104,7 @@ func (r *Registry) Snapshot() string {
 // Handler 返回 /metrics 端点处理器。
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.Header().Set("Content-Type", "text/plain; version=0.0.5; charset=utf-8")
 		_, _ = w.Write([]byte(r.Snapshot()))
 	})
 }
