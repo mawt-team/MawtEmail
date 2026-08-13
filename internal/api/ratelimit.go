@@ -12,9 +12,11 @@ import (
 
 // loginLimiter 按客户端 IP 限制登录尝试频率,并锁定连续失败的 IP。
 // 纯内存实现,适合单实例部署;多实例场景可换成 Redis(不在当前范围)。
+// 参数可通过管理端「登录爆破限制」动态调整(setConfig 实时生效)。
 type loginLimiter struct {
 	mu   sync.Mutex
 	byIP map[string]*ipState
+	cfg  limiterConfig // 当前生效配置(启动为默认值,管理端保存后实时更新)
 }
 
 // ipState 是单个 IP 的登录状态。
@@ -29,13 +31,15 @@ type ipState struct {
 
 // limiterConfig 限流参数。
 type limiterConfig struct {
-	windowSize time.Duration // 统计窗口(默认 15 分钟)
-	maxAttempt int           // 窗口内最大尝试次数(默认 20)
-	maxFails   int           // 连续失败锁定阈值(默认 5)
-	lockFor    time.Duration // 锁定时长(默认 15 分钟)
+	enabled     bool          // 总开关(默认开启)
+	windowSize  time.Duration // 统计窗口(默认 15 分钟)
+	maxAttempt  int           // 窗口内最大尝试次数(默认 20)
+	maxFails    int           // 连续失败锁定阈值(默认 5)
+	lockFor     time.Duration // 锁定时长(默认 15 分钟)
 }
 
 var defaultLimiterConfig = limiterConfig{
+	enabled:    true,
 	windowSize: 15 * time.Minute,
 	maxAttempt: 20,
 	maxFails:   5,
@@ -44,7 +48,18 @@ var defaultLimiterConfig = limiterConfig{
 
 // newLoginLimiter 创建限流器。
 func newLoginLimiter() *loginLimiter {
-	return &loginLimiter{byIP: make(map[string]*ipState)}
+	return &loginLimiter{byIP: make(map[string]*ipState), cfg: defaultLimiterConfig}
+}
+
+// setConfig 更新限流参数并实时生效。关闭保护时同时清空全部状态,
+// 重新开启后不受历史失败计数影响。
+func (l *loginLimiter) setConfig(c limiterConfig) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cfg = c
+	if !c.enabled {
+		clear(l.byIP)
+	}
 }
 
 // allow 判断 IP 是否允许发起一次登录尝试;允许时记录本次尝试。
@@ -52,6 +67,11 @@ func newLoginLimiter() *loginLimiter {
 func (l *loginLimiter) allow(ip string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	cfg := l.cfg
+	if !cfg.enabled {
+		return true // 爆破保护关闭:不记录也不限制
+	}
 
 	st := l.byIP[ip]
 	if st == nil {
@@ -70,7 +90,7 @@ func (l *loginLimiter) allow(ip string, now time.Time) bool {
 	}
 
 	// 清理窗口外的旧记录
-	cutoff := now.Add(-defaultLimiterConfig.windowSize)
+	cutoff := now.Add(-cfg.windowSize)
 	kept := st.window[:0]
 	for _, t := range st.window {
 		if t.After(cutoff) {
@@ -79,7 +99,7 @@ func (l *loginLimiter) allow(ip string, now time.Time) bool {
 	}
 	st.window = kept
 
-	if len(st.window) >= defaultLimiterConfig.maxAttempt {
+	if len(st.window) >= cfg.maxAttempt {
 		return false
 	}
 	st.window = append(st.window, now)
@@ -91,14 +111,19 @@ func (l *loginLimiter) fail(ip string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	cfg := l.cfg
+	if !cfg.enabled {
+		return // 爆破保护关闭:不计数不锁定
+	}
+
 	st := l.byIP[ip]
 	if st == nil {
 		st = &ipState{}
 		l.byIP[ip] = st
 	}
 	st.fails++
-	if st.fails >= defaultLimiterConfig.maxFails {
-		st.lockedUntil = now.Add(defaultLimiterConfig.lockFor)
+	if st.fails >= cfg.maxFails {
+		st.lockedUntil = now.Add(cfg.lockFor)
 	}
 }
 

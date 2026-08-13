@@ -88,3 +88,64 @@ func TestUnlock(t *testing.T) {
 		t.Fatal("解锁后应允许登录尝试")
 	}
 }
+
+// TestSetConfigDisable 关闭爆破保护后不限流不锁定,重新开启不受历史失败影响。
+func TestSetConfigDisable(t *testing.T) {
+	l := newLoginLimiter()
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		l.fail("5.5.5.5", now)
+	}
+	if !l.lockedUntil("5.5.5.5", now) {
+		t.Fatal("5 次失败后应锁定")
+	}
+	// 关闭保护:状态清空、放行全部尝试、失败不计数
+	l.setConfig(limiterConfig{})
+	if !l.allow("5.5.5.5", now) || !l.allow("5.5.5.5", now) {
+		t.Fatal("关闭保护后应放行全部尝试")
+	}
+	for i := 0; i < 10; i++ {
+		l.fail("5.5.5.5", now)
+	}
+	if l.lockedUntil("5.5.5.5", now) {
+		t.Fatal("关闭保护后失败不应锁定")
+	}
+	// 重新开启:历史失败已清空,按新参数从零计数
+	l.setConfig(limiterConfig{enabled: true, maxFails: 2, lockFor: time.Minute})
+	l.fail("5.5.5.5", now)
+	if l.lockedUntil("5.5.5.5", now) {
+		t.Fatal("重开后第 1 次失败不应立即锁定")
+	}
+	l.fail("5.5.5.5", now)
+	if !l.lockedUntil("5.5.5.5", now) {
+		t.Fatal("重开后第 2 次失败应按新阈值锁定")
+	}
+}
+
+// TestSetConfigThreshold 新阈值与窗口参数实时生效。
+func TestSetConfigThreshold(t *testing.T) {
+	l := newLoginLimiter()
+	now := time.Now()
+	// 默认窗口 15 分钟最多 20 次;改为 1 分钟 3 次
+	l.setConfig(limiterConfig{enabled: true, windowSize: time.Minute, maxAttempt: 3, maxFails: 5, lockFor: time.Minute})
+	for i := 0; i < 3; i++ {
+		if !l.allow("6.6.6.6", now) {
+			t.Fatalf("第 %d 次尝试应放行", i+1)
+		}
+	}
+	if l.allow("6.6.6.6", now) {
+		t.Fatal("第 4 次尝试应被窗口上限拒绝")
+	}
+	// 窗口外旧记录不影响新窗口
+	if !l.allow("6.6.6.6", now.Add(2*time.Minute)) {
+		t.Fatal("窗口外尝试应放行")
+	}
+}
+
+// lockedUntil 测试辅助:查询 IP 是否处于锁定中。
+func (l *loginLimiter) lockedUntil(ip string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.byIP[ip]
+	return st != nil && !st.lockedUntil.IsZero() && now.Before(st.lockedUntil)
+}

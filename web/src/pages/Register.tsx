@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Mail, ArrowRight, UserPlus } from "lucide-react";
 import { api, type Me } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
+import { useBrand } from "@/store/brand";
 import { Button, Input, Spinner } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { useI18n } from "@/i18n";
@@ -37,6 +38,7 @@ function buildEmail(local: string, domain: string): string {
 export default function Register() {
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
+  const brandName = useBrand((s) => s.siteName);
   const { t, lang } = useI18n();
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [email, setEmail] = useState("");
@@ -137,7 +139,7 @@ export default function Register() {
             <Mail className="size-6 text-on-accent" />
           </div>
           <div className="text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-ink-100">MawtEmail</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-ink-100">{brandName}</h1>
             <p className="mt-1 text-sm text-ink-400">{t("register.title")}</p>
           </div>
         </div>

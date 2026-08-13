@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Mail, ArrowRight, ShieldCheck, Languages } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore, type User } from "@/store/auth";
+import { useBrand } from "@/store/brand";
 import { Button, Input, Spinner } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
@@ -27,6 +28,7 @@ async function loadPermissions() {
 export default function Login() {
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
+  const brandName = useBrand((s) => s.siteName);
   const { t, lang, setLang } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -83,7 +85,7 @@ export default function Login() {
             <Mail className="size-6 text-on-accent" />
           </div>
           <div className="text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-ink-100">MawtEmail</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-ink-100">{brandName}</h1>
             <p className="mt-1 text-sm text-ink-400">{t("login.subtitle")}</p>
           </div>
         </div>

@@ -5,6 +5,7 @@ import { cn } from "@/components/ui";
 import { api } from "@/api/client";
 import AppearancePanel from "@/components/AppearancePanel";
 import { useAuthStore } from "@/store/auth";
+import { useBrand } from "@/store/brand";
 import { applyAppearance, useThemeStore } from "@/store/theme";
 import { useI18n } from "@/i18n";
 import { useNavigate } from "react-router-dom";
@@ -16,6 +17,7 @@ export default function AdminShell() {
   const clear = useAuthStore((s) => s.clear);
   const permissions = useAuthStore((s) => s.permissions);
   const appearance = useThemeStore();
+  const brandName = useBrand((s) => s.siteName);
   const { t, lang, setLang } = useI18n();
   const navigate = useNavigate();
   // 头像(data URL,来自 user_prefs.avatar)与头像菜单
@@ -65,7 +67,7 @@ export default function AdminShell() {
         <div className="flex size-7 items-center justify-center rounded-lg bg-accent-500">
           <Mail className="size-4 text-on-accent" />
         </div>
-        <div className="text-sm font-semibold text-ink-100">MawtEmail</div>
+        <div className="text-sm font-semibold text-ink-100">{brandName}</div>
         <div className="text-xs text-ink-400">{t("shell.title")}</div>
         <div className="ml-auto flex items-center gap-1">
           <button

@@ -68,6 +68,8 @@ func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router
 		}
 		srv.trustedProxies = append(srv.trustedProxies, prefix.Masked())
 	}
+	// 应用管理端已保存的登录爆破保护参数(重启后保持生效;无记录时保持默认)
+	srv.applyLoginLimit(srv.loginLimitSettings(context.Background()))
 	return srv
 }
 
@@ -122,6 +124,9 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/v1/auth/admin-2fa", s.handleAdminTwoFA)
 	mux.Handle("GET /api/v1/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
+	// 站点品牌(登录页与浏览器标签用,无需认证)与 /favicon.ico 首帧图标兑底
+	mux.HandleFunc("GET /api/v1/public/brand", s.handlePublicBrand)
+	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 	// 管理端外观/头像持久化:与客户端同一账号共享 user_prefs
 	mux.Handle("GET /api/v1/prefs", s.requireAuth(http.HandlerFunc(s.handleGetPrefs)))
 	mux.Handle("PUT /api/v1/prefs", s.requireAuth(http.HandlerFunc(s.handlePutPrefs)))
@@ -160,6 +165,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /agreements/{id}", s.handleAgreementPage)
 	// 公开版本信息(关于我们页展示,无需认证)
 	mux.HandleFunc("GET /api/v1/public/version", s.handlePublicVersion)
+	// 站点品牌(登录/注册页与浏览器标签用,无需认证)与 /favicon.ico 首帧图标兑底
+	mux.HandleFunc("GET /api/v1/public/brand", s.handlePublicBrand)
+	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
 	// SSE 用 query token 认证(EventSource 无法设置请求头)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	// 邮件追踪像素:收件人加载正文时触发(令牌随机,无鉴权;仅标记已读)

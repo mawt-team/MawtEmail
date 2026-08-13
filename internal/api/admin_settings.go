@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mawtemail/mawtemail/internal/domain"
 )
 
-// 管理端「注册设置 / 人机验证 / 邮件模板」API。
+// 管理端「注册设置 / 人机验证 / 登录爆破限制 / 站点品牌 / 邮件模板」API。
 
 // handleAdminGetRegistration 读取注册设置(控制用户注册和验证)。
 func (s *Server) handleAdminGetRegistration(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,126 @@ func (s *Server) handleAdminPutCaptcha(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.PutSetting(r.Context(), currentUserID(r), domain.SettingKeyCaptcha, domain.SettingJSON(req)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, req)
+}
+
+// ---------------------------------------------------------------------------
+// 登录爆破保护(按 IP 限流 + 连续失败锁定,作用于客户端与管理端登录)
+// ---------------------------------------------------------------------------
+
+// 登录爆破保护参数边界(防止误配为 0 或异常值)。
+const (
+	loginLimitWindowMin = 1  // 统计窗口下限(分钟)
+	loginLimitWindowMax = 1440
+	loginLimitAttemptMin = 1
+	loginLimitAttemptMax = 1000
+	loginLimitFailsMin   = 1
+	loginLimitFailsMax   = 100
+	loginLimitLockMin    = 1 // 锁定时长下限(分钟)
+	loginLimitLockMax    = 1440
+)
+
+// normalizeLoginLimit 规范化数值字段:非法(<=0)回落默认值,超界钳制到允许范围。
+func normalizeLoginLimit(c domain.LoginLimitSettings) domain.LoginLimitSettings {
+	def := domain.LoginLimitSettings{
+		Enabled:       true,
+		MaxAttempt:    defaultLimiterConfig.maxAttempt,
+		MaxFails:      defaultLimiterConfig.maxFails,
+		WindowMinutes: int(defaultLimiterConfig.windowSize / time.Minute),
+		LockMinutes:   int(defaultLimiterConfig.lockFor / time.Minute),
+	}
+	if c.MaxAttempt < loginLimitAttemptMin || c.MaxAttempt > loginLimitAttemptMax {
+		c.MaxAttempt = def.MaxAttempt
+	}
+	if c.MaxFails < loginLimitFailsMin || c.MaxFails > loginLimitFailsMax {
+		c.MaxFails = def.MaxFails
+	}
+	if c.WindowMinutes < loginLimitWindowMin || c.WindowMinutes > loginLimitWindowMax {
+		c.WindowMinutes = def.WindowMinutes
+	}
+	if c.LockMinutes < loginLimitLockMin || c.LockMinutes > loginLimitLockMax {
+		c.LockMinutes = def.LockMinutes
+	}
+	return c
+}
+
+// loginLimitSettings 读取登录爆破保护设置。
+// 无记录(未配置过)时返回默认启用+默认参数;已配置时保留用户显式设置的 enabled。
+func (s *Server) loginLimitSettings(ctx context.Context) domain.LoginLimitSettings {
+	var out domain.LoginLimitSettings
+	raw, ok, err := s.store.GetSetting(ctx, domain.SettingKeyLoginLimit)
+	if err != nil || !ok {
+		out.Enabled = true // 默认开启爆破保护
+		return normalizeLoginLimit(out)
+	}
+	_ = json.Unmarshal(raw, &out)
+	return normalizeLoginLimit(out)
+}
+
+// applyLoginLimit 把规范化后的设置写入限流器(实时生效)。
+func (s *Server) applyLoginLimit(c domain.LoginLimitSettings) {
+	s.limiter.setConfig(limiterConfig{
+		enabled:    c.Enabled,
+		windowSize: time.Duration(c.WindowMinutes) * time.Minute,
+		maxAttempt: c.MaxAttempt,
+		maxFails:   c.MaxFails,
+		lockFor:    time.Duration(c.LockMinutes) * time.Minute,
+	})
+}
+
+// handleAdminGetLoginLimit 读取登录爆破保护设置。
+func (s *Server) handleAdminGetLoginLimit(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.loginLimitSettings(r.Context()))
+}
+
+// handleAdminPutLoginLimit 保存登录爆破保护设置并实时生效。
+func (s *Server) handleAdminPutLoginLimit(w http.ResponseWriter, r *http.Request) {
+	var req domain.LoginLimitSettings
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	req = normalizeLoginLimit(req)
+	if err := s.store.PutSetting(r.Context(), currentUserID(r), domain.SettingKeyLoginLimit, domain.SettingJSON(req)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败")
+		return
+	}
+	s.applyLoginLimit(req)
+	writeJSON(w, http.StatusOK, req)
+}
+
+// ---------------------------------------------------------------------------
+// 站点品牌(标题/图标,客户端与管理端共用)
+// ---------------------------------------------------------------------------
+
+// handleAdminGetBrand 读取站点品牌设置。
+func (s *Server) handleAdminGetBrand(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.brandSettings(r.Context()))
+}
+
+// handleAdminPutBrand 保存站点品牌设置(标题与图标)。
+func (s *Server) handleAdminPutBrand(w http.ResponseWriter, r *http.Request) {
+	var req domain.BrandSettings
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	req.SiteName = strings.TrimSpace(req.SiteName)
+	if len([]rune(req.SiteName)) > 60 {
+		writeErr(w, http.StatusBadRequest, "站点标题过长(最多 60 字)")
+		return
+	}
+	req.LogoDataURL = strings.TrimSpace(req.LogoDataURL)
+	if req.LogoDataURL != "" {
+		if _, _, ok := parseImageDataURL(req.LogoDataURL); !ok {
+			writeErr(w, http.StatusBadRequest, "图标格式不支持或过大(仅限 PNG/JPEG/WebP/GIF/ICO,≤256KB)")
+			return
+		}
+	}
+	if err := s.store.PutSetting(r.Context(), currentUserID(r), domain.SettingKeyBrand, domain.SettingJSON(req)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存失败")
 		return
 	}

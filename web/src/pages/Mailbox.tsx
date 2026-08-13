@@ -4,6 +4,7 @@ import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, B
 import { api, externalDisplayName, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
 import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, Button } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
+import { useBrand } from "@/store/brand";
 import { useDragResize } from "@/lib/useDragResize";
 import { useI18n } from "@/i18n";
 import { UserMenu } from "@/components/layout/UserMenu";
@@ -223,6 +224,7 @@ function DragHandle({ onStart }: { onStart: (e: React.MouseEvent) => void }) {
 export default function Mailbox() {
   const qc = useQueryClient();
   const token = useAuthStore((s) => s.token);
+  const brandName = useBrand((s) => s.siteName);
   const { t, lang } = useI18n();
 
   // 通知偏好(服务端持久化);SSE 处理器经 ref 读取,避免重建 EventSource
@@ -269,7 +271,7 @@ export default function Mailbox() {
           Notification.permission === "granted" &&
           document.hidden
         ) {
-          new Notification("MawtEmail", { body: t("mailbox.new_mail"), tag: "new-mail" });
+          new Notification(useBrand.getState().siteName, { body: t("mailbox.new_mail"), tag: "new-mail" });
         }
         // 提示音:偏好启用 + 页面在后台时播放
         if (notifyRef.current.sound && document.hidden) {
@@ -296,7 +298,7 @@ export default function Mailbox() {
       toast(title);
       try {
         if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-          new Notification("MawtEmail", { body: title, tag: "calendar-reminder" });
+          new Notification(useBrand.getState().siteName, { body: title, tag: "calendar-reminder" });
         }
       } catch { /* 忽略 */ }
     });
@@ -311,7 +313,7 @@ export default function Mailbox() {
       toast(title);
       try {
         if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-          new Notification("MawtEmail", { body: title, tag: "task-reminder" });
+          new Notification(useBrand.getState().siteName, { body: title, tag: "task-reminder" });
         }
       } catch { /* 忽略 */ }
     });
@@ -633,15 +635,15 @@ export default function Mailbox() {
     refetchInterval: 300_000,
   });
 
-  // 文档标题未读角标:(N) MawtEmail(SSE/轮询刷新 boxes 后自动同步)
+  // 文档标题未读角标:(N) 站点名(SSE/轮询刷新 boxes 后自动同步)
   const inboxUnread = boxes?.find((b) => b.name === "inbox")?.unread ?? 0;
   useEffect(() => {
-    const base = "MawtEmail";
+    const base = brandName || "MawtEmail";
     document.title = inboxUnread > 0 ? `(${inboxUnread}) ${base}` : base;
     return () => {
       document.title = base;
     };
-  }, [inboxUnread]);
+  }, [inboxUnread, brandName]);
 
   const folders: FolderItem[] = useMemo(
     () =>

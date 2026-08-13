@@ -2,12 +2,14 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Mail, KeyRound } from "lucide-react";
 import { api } from "@/api/client";
+import { useBrand } from "@/store/brand";
 import { Button, Input, Spinner } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 // ResetPassword 是密码重置页面:校验一次性令牌并设置新密码。
 export default function ResetPassword() {
   const { t } = useI18n();
+  const brandName = useBrand((s) => s.siteName);
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
@@ -36,7 +38,7 @@ export default function ResetPassword() {
           <div className="flex size-12 items-center justify-center rounded-xl bg-accent-500">
             <Mail className="size-6 text-on-accent" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink-100">MawtEmail</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-ink-100">{brandName}</h1>
           <p className="text-sm text-ink-400">{t("login.reset_title")}</p>
         </div>
 

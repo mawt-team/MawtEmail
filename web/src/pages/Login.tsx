@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Mail, ArrowRight, KeyRound, Languages, ShieldCheck } from "lucide-react";
 import { api, type Me } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
+import { useBrand } from "@/store/brand";
 import { Button, Input, Spinner, toast } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { getDeviceID } from "@/lib/device";
@@ -40,6 +41,7 @@ export default function Login() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const setSession = useAuthStore((s) => s.setSession);
+  const brandName = useBrand((s) => s.siteName);
   const { t, lang, setLang } = useI18n();
   // 登录方式:password=密码登录 code=验证码登录
   const [mode, setMode] = useState<"password" | "code">("password");
@@ -219,7 +221,7 @@ export default function Login() {
           </div>
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-ink-100">
-              MawtEmail
+              {brandName}
             </h1>
             <p className="mt-1 text-sm text-ink-400">
               {forgotMode ? t("login.reset_title") : t("login.title")}

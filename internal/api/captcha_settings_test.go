@@ -34,6 +34,31 @@ func TestNormalizeCaptchaEmpty(t *testing.T) {
 	}
 }
 
+// TestNormalizeLoginLimitDefaults 未配置(零值)时数值回落默认值,enabled 原样保留。
+func TestNormalizeLoginLimitDefaults(t *testing.T) {
+	c := normalizeLoginLimit(domain.LoginLimitSettings{Enabled: true})
+	if !c.Enabled || c.MaxAttempt != 20 || c.MaxFails != 5 || c.WindowMinutes != 15 || c.LockMinutes != 15 {
+		t.Fatalf("零值应回落默认参数且保留 enabled, got %+v", c)
+	}
+}
+
+// TestNormalizeLoginLimitClamp 越界数值被钳制,用户显式关闭保持关闭。
+func TestNormalizeLoginLimitClamp(t *testing.T) {
+	c := normalizeLoginLimit(domain.LoginLimitSettings{
+		Enabled:       false,
+		MaxAttempt:    99999,
+		MaxFails:      0,
+		WindowMinutes: -5,
+		LockMinutes:   30,
+	})
+	if c.Enabled {
+		t.Fatal("用户显式关闭应保持关闭")
+	}
+	if c.MaxAttempt != 20 || c.MaxFails != 5 || c.WindowMinutes != 15 || c.LockMinutes != 30 {
+		t.Fatalf("越界应钳制/回落, got %+v", c)
+	}
+}
+
 // TestPortOf 从监听地址提取端口;空串/非法返回 0。
 func TestPortOf(t *testing.T) {
 	cases := []struct {
