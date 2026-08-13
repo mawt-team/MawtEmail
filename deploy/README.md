@@ -106,17 +106,23 @@ docker compose ps        # 两个服务都应为 running/healthy
 
 ## 7. 初始化域名与用户
 
-> 主域无需手工创建:容器启动时会根据 `MAWT_DOMAIN`(或 `config.yaml` 的
-> `server.primary_domain`)自动确保域名存在。以下仅需创建用户:
+> ⚠️ **系统没有默认账户**:容器启动时仅根据 `MAWT_DOMAIN`(或 `config.yaml` 的
+> `server.primary_domain`)自动确保主域存在,**不会创建任何用户**;
+> 注册功能默认关闭,必须先由管理员创建账户才能登录。
+> 用户名须 6-18 个字符(如 `admin` 太短会被拒,建议用 `admin1`),
+> 密码建议 ≥12 位、含大小写字母与数字。
 
 ```bash
 cd /opt/mawtemail
-docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password '你的强密码' --admin
+# 创建管理员(仅需一次;普通用户去掉 --admin 即可)
+docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local admin1 --password '你的强密码' --admin
 # 如需更多用户,重复 user-add
-# 邮箱别名(如 info@example.com → alice@example.com):
-docker compose exec mawtemail mawtctl -config config.yaml alias-add --domain example.com --local info --target alice@example.com
+# 邮箱别名(如 info@example.com → admin1@example.com):
+docker compose exec mawtemail mawtctl -config config.yaml alias-add --domain example.com --local info --target admin1@example.com
 docker compose exec mawtemail mawtctl -config config.yaml alias-list --domain example.com
 ```
+
+> 如需开放自助注册:管理端控制台 → 设置 → 注册设置(默认关闭),可配合信任邮箱验证/注册审核/域名白名单。
 
 ## 8. 配置 1Panel 反向代理(Webmail HTTPS)
 

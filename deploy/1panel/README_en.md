@@ -51,17 +51,35 @@ docker build -t mawtemail:0.1.0 .
 
 ## 3. After installation
 
-1. **Create the admin user** (the primary domain is created automatically from `MAWT_DOMAIN`; username must be 6-18 characters):
+> ⚠️ **There is no default account**: after installation the database only
+> auto-creates the primary domain (MAWT_DOMAIN); **no user is created**.
+> Self-registration is disabled by default (can be enabled in the admin
+> console), so an administrator must create accounts with mawtctl before
+> anyone can sign in.
+
+1. **Create the admin user** (the primary domain is auto-created, no domain setup needed; username must be 6-18 characters, e.g. `admin` is too short and will be rejected):
 
    ```bash
    cd /opt/1panel/apps/mawtemail/<instance-name>
    docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local admin1 --password 'YOUR_STRONG_PASSWORD' --admin
    ```
 
-2. **Webmail**: 1Panel → Websites → create a reverse proxy
+   > Use a password of 12+ characters with upper/lowercase letters and digits.
+
+2. **Create a regular user** (omit `--admin` for a non-admin account):
+
+   ```bash
+   docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password 'YOUR_STRONG_PASSWORD'
+   ```
+
+3. **(Optional) Enable self-registration**: admin console → Settings → Registration
+   (off by default). Users can then register on the login page, optionally with
+   trusted-email verification / registration approval / domain whitelist.
+
+4. **Webmail**: 1Panel → Websites → create a reverse proxy
    from `mail.example.com` to `http://127.0.0.1:52100`, enable HTTPS, then sign in.
 
-3. **Admin console** (optional but recommended): add an A record `admin` → server IP;
+5. **Admin console** (optional but recommended): add an A record `admin` → server IP;
    create another reverse proxy from `admin.example.com` to `http://127.0.0.1:52102`
    and enable IP whitelist restrictions.
 
