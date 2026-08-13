@@ -354,7 +354,7 @@ type MailIndex struct {
 }
 
 var (
-	localPartRe      = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{5,17}$`) // 6-18 字符,字母开头,仅字母/数字/下划线
+	localPartRe      = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{2,17}$`) // 3-18 字符,字母开头,仅字母/数字/下划线
 	aliasLocalPartRe = regexp.MustCompile(`^[a-zA-Z0-9._%+-]{3,5}$`)       // 3-5 位短地址别名
 	domainRe         = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	emailRe     = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
@@ -372,8 +372,8 @@ func ValidateDomainName(name string) error {
 // ValidateLocalPart 校验邮箱本地部分(用户名),如 alice。
 func ValidateLocalPart(local string) error {
 	local = strings.TrimSpace(local)
-	if len(local) < 6 || len(local) > 18 {
-		return fmt.Errorf("账号长度必须在 6-18 个字符之间")
+	if len(local) < 3 || len(local) > 18 {
+		return fmt.Errorf("账号长度必须在 3-18 个字符之间")
 	}
 	if !localPartRe.MatchString(local) {
 		return fmt.Errorf("账号须以字母开头,仅含字母、数字、下划线")

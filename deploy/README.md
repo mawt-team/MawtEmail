@@ -106,19 +106,19 @@ docker compose ps        # 两个服务都应为 running/healthy
 
 ## 7. 初始化域名与用户
 
-> ⚠️ **系统没有默认账户**:容器启动时仅根据 `MAWT_DOMAIN`(或 `config.yaml` 的
-> `server.primary_domain`)自动确保主域存在,**不会创建任何用户**;
-> 注册功能默认关闭,必须先由管理员创建账户才能登录。
-> 用户名须 6-18 个字符(如 `admin` 太短会被拒,建议用 `admin1`),
-> 密码建议 ≥12 位、含大小写字母与数字。
+> ⚠️ **首次启动自动创建默认管理员**:主域无任何用户时,系统会自动创建
+> `admin@主域` 管理员账户,随机生成强密码并**打印到容器日志**
+> (`docker compose logs mawtemail` 中可见 `已创建默认管理员账户` 一行,
+> 含 `email` 与 `password` 字段,请立即保存并登录后修改密码)。
+> 已有用户时跳过,不会重复创建、不覆盖任何已有账号。
+> 注册功能默认关闭,新用户由管理员用 mawtctl 创建(用户名须 3-18 字符)。
 
 ```bash
 cd /opt/mawtemail
-# 创建管理员(仅需一次;普通用户去掉 --admin 即可)
-docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local admin1 --password '你的强密码' --admin
-# 如需更多用户,重复 user-add
-# 邮箱别名(如 info@example.com → admin1@example.com):
-docker compose exec mawtemail mawtctl -config config.yaml alias-add --domain example.com --local info --target admin1@example.com
+# 创建更多用户(普通用户去掉 --admin 即可)
+docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password '你的强密码'
+# 邮箱别名(如 info@example.com → admin@example.com):
+docker compose exec mawtemail mawtctl -config config.yaml alias-add --domain example.com --local info --target admin@example.com
 docker compose exec mawtemail mawtctl -config config.yaml alias-list --domain example.com
 ```
 

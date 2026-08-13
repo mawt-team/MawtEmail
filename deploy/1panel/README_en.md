@@ -51,35 +51,31 @@ docker build -t mawtemail:0.1.0 .
 
 ## 3. After installation
 
-> ⚠️ **There is no default account**: after installation the database only
-> auto-creates the primary domain (MAWT_DOMAIN); **no user is created**.
-> Self-registration is disabled by default (can be enabled in the admin
-> console), so an administrator must create accounts with mawtctl before
-> anyone can sign in.
+> ⚠️ **A default admin is auto-created on first start**: when the primary domain
+> has no users, the system creates `admin@<your-domain>` (e.g. `admin@example.com`)
+> with a random strong password **printed to the container logs** —
+> 1Panel → Containers → mawtemail → Logs, look for a line containing
+> `已创建默认管理员账户` with `email` and `password` fields.
+> Save the password immediately and change it after signing in.
+> It is skipped when users already exist (never overwrites accounts).
+> Self-registration is disabled by default; new users are created by the
+> administrator with mawtctl (username must be 3-18 characters).
 
-1. **Create the admin user** (the primary domain is auto-created, no domain setup needed; username must be 6-18 characters, e.g. `admin` is too short and will be rejected):
+1. **(Optional) Create more users** (omit `--admin` for a non-admin account):
 
    ```bash
    cd /opt/1panel/apps/mawtemail/<instance-name>
-   docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local admin1 --password 'YOUR_STRONG_PASSWORD' --admin
-   ```
-
-   > Use a password of 12+ characters with upper/lowercase letters and digits.
-
-2. **Create a regular user** (omit `--admin` for a non-admin account):
-
-   ```bash
    docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password 'YOUR_STRONG_PASSWORD'
    ```
 
-3. **(Optional) Enable self-registration**: admin console → Settings → Registration
+2. **(Optional) Enable self-registration**: admin console → Settings → Registration
    (off by default). Users can then register on the login page, optionally with
    trusted-email verification / registration approval / domain whitelist.
 
-4. **Webmail**: 1Panel → Websites → create a reverse proxy
+3. **Webmail**: 1Panel → Websites → create a reverse proxy
    from `mail.example.com` to `http://127.0.0.1:52100`, enable HTTPS, then sign in.
 
-5. **Admin console** (optional but recommended): add an A record `admin` → server IP;
+4. **Admin console** (optional but recommended): add an A record `admin` → server IP;
    create another reverse proxy from `admin.example.com` to `http://127.0.0.1:52102`
    and enable IP whitelist restrictions.
 

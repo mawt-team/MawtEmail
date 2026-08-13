@@ -50,27 +50,19 @@ docker build -t mawtemail:0.1.0 .
 
 ## 三、安装后初始化
 
-> ⚠️ **系统没有默认账户**:安装完成后数据库仅自动创建主域(MAWT_DOMAIN),
-> **不会创建任何用户**;注册功能默认关闭(管理端可开启),登录 Webmail 前
-> 必须先由管理员用 mawtctl 创建账户。
+> ⚠️ **首次启动自动创建默认管理员**:主域无任何用户时,系统会自动创建
+> `admin@主域` 管理员账户(如 `admin@example.com`),随机生成强密码并
+> **打印到容器日志**——1Panel → 容器 → 找到 mawtemail 容器 → 日志,
+> 可见 `已创建默认管理员账户` 一行(含 `email` 与 `password` 字段),
+> 请立即保存该密码并登录后修改。已有用户时跳过,不会重复创建。
+> 注册功能默认关闭,新用户由管理员用 mawtctl 创建(用户名须 3-18 字符)。
 
-1. **创建管理员用户**(主域已自动创建,无需建域;用户名须 6-18 个字符,如 `admin` 太短会被拒):
+1. **(可选)创建更多用户**(普通用户去掉 `--admin` 即可):
 
    ```bash
    cd /opt/1panel/apps/mawtemail/<实例名>
-   docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local admin1 --password '你的强密码' --admin
-   ```
-
-   > 密码建议 ≥12 位、含大小写字母与数字;创建成功后即可登录 Webmail 与管理端。
-
-2. **创建普通用户**(去掉 `--admin` 即为普通用户,同域互发/收信均可用):
-
-   ```bash
    docker compose exec mawtemail mawtctl -config config.yaml user-add --domain example.com --local alice --password '你的强密码'
    ```
-
-3. **(可选)开放自助注册**:管理端控制台 → 设置 → 注册设置(默认关闭)。
-   开启后新用户可在登录页自助注册,可配合信任邮箱验证/注册审核/域名白名单使用。
 
 2. **Webmail**:1Panel → 网站 → 创建网站 → 反向代理,
    域名 `mail.example.com`,代理地址 `http://127.0.0.1:52100`,开启 HTTPS 后访问登录。

@@ -30,6 +30,7 @@ import (
 	"github.com/mawtemail/mawtemail/internal/config"
 	"github.com/mawtemail/mawtemail/internal/dkim"
 	"github.com/mawtemail/mawtemail/internal/dmarc"
+	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/events"
 	"github.com/mawtemail/mawtemail/internal/fetch"
 	"github.com/mawtemail/mawtemail/internal/geoip"
@@ -125,6 +126,12 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("主域已就绪", "domain", cfg.Server.PrimaryDomain)
+	}
+
+	// 首次部署引导:主域下无任何用户时,自动创建默认管理员 admin@主域
+	// 并生成随机密码打印到日志,部署后立即可登录(已有用户则跳过)
+	if err := bootstrapDefaultAdmin(ctx, st, cfg); err != nil {
+		slog.Warn("创建默认管理员失败(可稍后用 mawtctl user-add 手动创建)", "error", err)
 	}
 
 	// 邮件存储
@@ -1016,4 +1023,47 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// bootstrapDefaultAdmin 首次部署引导:主域下没有任何用户时,自动创建
+// admin@主域 默认管理员(随机强密码打印到日志),保证部署后立即可登录。
+// 主域为空或已有用户时跳过,绝不覆盖已有账号。
+func bootstrapDefaultAdmin(ctx context.Context, st *store.Store, cfg *config.Config) error {
+	if cfg.Server.PrimaryDomain == "" {
+		return nil
+	}
+	d, err := st.GetDomainByName(ctx, cfg.Server.PrimaryDomain)
+	if err != nil {
+		return fmt.Errorf("查询主域: %w", err)
+	}
+	users, err := st.ListUsersByDomain(ctx, d.ID)
+	if err != nil {
+		return fmt.Errorf("查询主域用户: %w", err)
+	}
+	if len(users) > 0 {
+		return nil // 已有用户,不自动创建
+	}
+	password, err := auth.GeneratePassword(16)
+	if err != nil {
+		return fmt.Errorf("生成随机密码: %w", err)
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return fmt.Errorf("计算密码哈希: %w", err)
+	}
+	if _, err := st.CreateUser(ctx, 0, &domain.User{
+		DomainID:     d.ID,
+		LocalPart:    "admin",
+		PasswordHash: hash,
+		DisplayName:  "Administrator",
+		QuotaBytes:   cfg.Limits.DefaultUserQuotaBytes,
+		IsAdmin:      true,
+		IsActive:     true,
+	}); err != nil {
+		return fmt.Errorf("创建默认管理员: %w", err)
+	}
+	slog.Info("已创建默认管理员账户(首次部署自动生成,请立即登录并修改密码)",
+		"email", "admin@"+cfg.Server.PrimaryDomain,
+		"password", password)
+	return nil
 }

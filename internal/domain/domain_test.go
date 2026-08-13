@@ -35,20 +35,20 @@ func TestValidateAddress(t *testing.T) {
 	}
 }
 
-// TestValidateLocalPart 校验注册账号命名规则(6-18 字符,字母开头,仅字母/数字/下划线)。
+// TestValidateLocalPart 校验注册账号命名规则(3-18 字符,字母开头,仅字母/数字/下划线)。
 func TestValidateLocalPart(t *testing.T) {
 	cases := []struct {
 		local string
 		ok    bool
 	}{
-		{"abcdef", true},      // 恰好 6 字符
-		{"alice1", true},      // 6 字符,字母开头
-		{"Alice_1234", true},  // 字母开头,含下划线与数字
-		{"alice", false},      // 5 字符,太短
-		{"ab", false},         // 太短
-		{"123456", false},     // 数字开头
-		{"_abcdef", false},    // 下划线开头
-		{"alice.x", false},    // 含点号(非法字符)
+		{"abc", true},        // 恰好 3 字符
+		{"admin", true},      // 5 字符,字母开头(默认管理员名)
+		{"alice1", true},     // 字母开头,含数字
+		{"Alice_1234", true}, // 字母开头,含下划线与数字
+		{"ab", false},        // 太短(<3)
+		{"123456", false},    // 数字开头
+		{"_abcdef", false},   // 下划线开头
+		{"alice.x", false},   // 含点号(非法字符)
 		{"abcdefghijklmnopqrstuvwxyz", false}, // 超长(>18)
 	}
 	for _, c := range cases {
