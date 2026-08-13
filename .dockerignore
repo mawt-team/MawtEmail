@@ -13,4 +13,3 @@ internal/web/dist/
 .env.local
 config.yaml
 config.local.yaml
-config.docker.yaml

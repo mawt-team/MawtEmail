@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,11 +24,11 @@ import (
 type sendRequest struct {
 	To        []string `json:"to"`
 	Cc        []string `json:"cc,omitempty"`
-	Bcc       []string `json:"bcc,omitempty"` // 密送(收件人副本不含 Bcc 头,仅 Sent 副本保留)
+	Bcc       []string `json:"bcc,omitempty"`  // 密送(收件人副本不含 Bcc 头,仅 Sent 副本保留)
 	From      string   `json:"from,omitempty"` // 发件身份(主邮箱或本人别名,缺省用主邮箱)
 	Subject   string   `json:"subject"`
-	Body      string   `json:"body"`           // 纯文本
-	HTML      string   `json:"html,omitempty"` // HTML 正文(可选,优先展示)
+	Body      string   `json:"body"`                  // 纯文本
+	HTML      string   `json:"html,omitempty"`        // HTML 正文(可选,优先展示)
 	InReplyTo string   `json:"in_reply_to,omitempty"` // 回复的 Message-ID,追加 In-Reply-To/References 头
 	ForwardOf int64    `json:"forward_of,omitempty"`  // 转发的邮件 id,内嵌原邮件为 message/rfc822
 	SendAt    string   `json:"send_at,omitempty"`     // 定时发送时间(RFC3339,可选)
@@ -73,7 +72,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "请求体格式错误")
 			return
 		}
@@ -413,7 +412,7 @@ func parseMultipartSend(r *http.Request, maxAtt int64) (sendRequest, []mailparse
 	var files []mailparse.AttachmentFile
 
 	// 总请求体上限:单附件 4 倍 + 1MB 表单字段余量;配置「不限」时仍有绝对硬顶兜底
-	bodyCap := maxAtt*4 + (1<<20)
+	bodyCap := maxAtt*4 + (1 << 20)
 	if bodyCap > multipartBodyCap {
 		bodyCap = multipartBodyCap
 	}

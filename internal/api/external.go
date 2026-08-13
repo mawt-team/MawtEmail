@@ -98,6 +98,10 @@ func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Requ
 			req.Port = 993
 		}
 	}
+	if err := fetch.ValidateEndpoint(r.Context(), req.Host, req.Port); err != nil {
+		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
+		return
+	}
 	if req.Folder == "" {
 		req.Folder = "inbox"
 	}
@@ -171,6 +175,10 @@ func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Requ
 	if provider == "" {
 		provider = existing.Provider
 	}
+	if err := fetch.ValidateEndpoint(r.Context(), host, port); err != nil {
+		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
+		return
+	}
 	if err := s.store.UpdateExternalAccount(r.Context(), uid, uid, id, &store.ExternalAccount{
 		Provider: provider, Host: host, Port: port, UseTLS: req.UseTLS,
 		Username: username, PasswordEnc: enc, Enabled: enabled, Folder: folder,
@@ -231,6 +239,7 @@ func (s *Server) handleFetchExternalAccount(w http.ResponseWriter, r *http.Reque
 		ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 		UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
 		InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
+		MaxMessageBytes:    s.cfg.External.MaxMessageBytes,
 	}
 	added, err := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
 	errMsg := ""
@@ -269,6 +278,7 @@ func (s *Server) handleFetchAllExternalAccounts(w http.ResponseWriter, r *http.R
 			ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 			UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
 			InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
+			MaxMessageBytes:    s.cfg.External.MaxMessageBytes,
 		}
 		added, ferr := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
 		errMsg := ""

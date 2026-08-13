@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,82 @@ type Account struct {
 	Folder   string
 	// InsecureSkipVerify 为 true 时跳过 TLS 证书校验(自签名证书环境用,默认校验证书)。
 	InsecureSkipVerify bool
+	MaxMessageBytes    int64
+}
+
+const (
+	defaultMaxMessageBytes = 50 << 20
+	externalIOTimeout      = 30 * time.Second
+)
+
+var externalResolver = net.DefaultResolver
+
+// ValidateEndpoint resolves an external mailbox host and rejects every
+// non-public destination. Callers must repeat this check immediately before
+// dialing because DNS may change after the account is saved.
+func ValidateEndpoint(ctx context.Context, host string, port int) error {
+	_, err := resolvePublicIPs(ctx, host, port)
+	return err
+}
+
+func resolvePublicIPs(ctx context.Context, host string, port int) ([]netip.Addr, error) {
+	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
+	if host == "" || port < 1 || port > 65535 {
+		return nil, errors.New("invalid external mailbox endpoint")
+	}
+	if strings.ContainsAny(host, "\x00/\\") {
+		return nil, errors.New("invalid external mailbox host")
+	}
+
+	var addrs []netip.Addr
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{addr.Unmap()}
+	} else {
+		resolved, err := externalResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil || len(resolved) == 0 {
+			return nil, errors.New("external mailbox host cannot be resolved")
+		}
+		for _, addr := range resolved {
+			addrs = append(addrs, addr.Unmap())
+		}
+	}
+	for _, addr := range addrs {
+		if !isPublicDestination(addr) {
+			return nil, fmt.Errorf("external mailbox resolves to a non-public address: %s", addr)
+		}
+	}
+	return addrs, nil
+}
+
+func isPublicDestination(addr netip.Addr) bool {
+	return addr.IsValid() && !addr.IsPrivate() && !addr.IsLoopback() &&
+		!addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast() &&
+		!addr.IsMulticast() && !addr.IsUnspecified()
+}
+
+func dialExternal(ctx context.Context, host string, port int) (net.Conn, error) {
+	addrs, err := resolvePublicIPs(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	dialer := net.Dialer{Timeout: 15 * time.Second}
+	var lastErr error
+	for _, addr := range addrs {
+		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.SetDeadline(time.Now().Add(externalIOTimeout))
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func maxMessageBytes(acc *Account) int64 {
+	if acc.MaxMessageBytes > 0 {
+		return acc.MaxMessageBytes
+	}
+	return defaultMaxMessageBytes
 }
 
 // SaveMail 把一封原始邮件写入用户 Maildir 并建立索引(按 Message-ID 去重)。
@@ -67,25 +144,25 @@ func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID 
 	}
 	rel := "new/" + name
 	if err := st.IndexMail(ctx, 0, &domain.MailIndex{
-		UserID:      userID,
-		Folder:      folder,
-		MaildirRel:  rel,
-		MessageID:   mailparse.MessageIDOrDefault(meta.MessageID, "external"),
-		InReplyTo:   meta.InReplyTo,
-		References:  meta.References,
-		Subject:     meta.Subject,
-		FromAddress: meta.FromAddress,
-		FromName:    meta.FromName,
-		ToAddresses: meta.ToAddresses,
-		CcAddresses: meta.CcAddresses,
-		Date:        meta.Date,
-		SizeBytes:   int64(len(raw)),
-		BodyText:    meta.BodyText,
-		HTMLBody:    meta.HTMLBody,
-		HasAttachment: mailparse.HasAttachment(raw),
-		AttachmentNames: mailparse.AttachmentNames(raw),
-		ReceiptRequested: meta.ReceiptRequested,
-		Priority:         meta.Priority,
+		UserID:            userID,
+		Folder:            folder,
+		MaildirRel:        rel,
+		MessageID:         mailparse.MessageIDOrDefault(meta.MessageID, "external"),
+		InReplyTo:         meta.InReplyTo,
+		References:        meta.References,
+		Subject:           meta.Subject,
+		FromAddress:       meta.FromAddress,
+		FromName:          meta.FromName,
+		ToAddresses:       meta.ToAddresses,
+		CcAddresses:       meta.CcAddresses,
+		Date:              meta.Date,
+		SizeBytes:         int64(len(raw)),
+		BodyText:          meta.BodyText,
+		HTMLBody:          meta.HTMLBody,
+		HasAttachment:     mailparse.HasAttachment(raw),
+		AttachmentNames:   mailparse.AttachmentNames(raw),
+		ReceiptRequested:  meta.ReceiptRequested,
+		Priority:          meta.Priority,
 		ExternalAccountID: externalID,
 	}); err != nil {
 		return false, err
@@ -113,17 +190,18 @@ type pop3Conn struct {
 	br   *bufio.Reader
 }
 
-func dialPOP3(acc *Account) (*pop3Conn, error) {
-	addr := net.JoinHostPort(acc.Host, strconv.Itoa(acc.Port))
-	var conn net.Conn
-	var err error
-	if acc.UseTLS {
-		conn, err = tls.Dial("tcp", addr, &tls.Config{ServerName: acc.Host, MinVersion: tls.VersionTLS12})
-	} else {
-		conn, err = net.DialTimeout("tcp", addr, 15*time.Second)
-	}
+func dialPOP3(ctx context.Context, acc *Account) (*pop3Conn, error) {
+	conn, err := dialExternal(ctx, acc.Host, acc.Port)
 	if err != nil {
 		return nil, err
+	}
+	if acc.UseTLS {
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: acc.Host, MinVersion: tls.VersionTLS12})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		conn = tlsConn
 	}
 	return &pop3Conn{conn: conn, br: bufio.NewReader(conn)}, nil
 }
@@ -142,7 +220,7 @@ func (p *pop3Conn) cmd(line string) (string, error) {
 func (p *pop3Conn) close() { _ = p.conn.Close() }
 
 func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
-	pc, err := dialPOP3(acc)
+	pc, err := dialPOP3(ctx, acc)
 	if err != nil {
 		return 0, fmt.Errorf("POP3 连接失败: %w", err)
 	}
@@ -197,18 +275,22 @@ func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 			continue
 		}
 		var raw []byte
+		limit := maxMessageBytes(acc)
 		for {
 			line, err := pc.br.ReadBytes('\n')
 			if err != nil {
 				return added, err
 			}
 			// 点对结尾
-			if len(line) == 2 && line[0] == '.' && line[1] == '\n' {
+			if string(line) == ".\n" || string(line) == ".\r\n" {
 				break
 			}
 			// 转义还原:行首 ".." → "."
-			if len(line) > 0 && line[0] == '.' && line[1] == '.' {
+			if len(line) > 1 && line[0] == '.' && line[1] == '.' {
 				line = line[1:]
+			}
+			if int64(len(raw))+int64(len(line)) > limit {
+				return added, fmt.Errorf("external message exceeds %d bytes", limit)
 			}
 			raw = append(raw, line...)
 		}
@@ -230,17 +312,21 @@ func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 // ---- IMAP(go-imap/v2) ----
 
 func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
-	addr := net.JoinHostPort(acc.Host, strconv.Itoa(acc.Port))
+	conn, err := dialExternal(ctx, acc.Host, acc.Port)
+	if err != nil {
+		return 0, fmt.Errorf("IMAP connection failed: %w", err)
+	}
+	tlsConfig := &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12}
 	var client *imapclient.Client
-	var err error
 	if acc.UseTLS {
-		client, err = imapclient.DialTLS(addr, &imapclient.Options{
-			TLSConfig: &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12},
-		})
+		tlsConn := tls.Client(conn, tlsConfig)
+		if err = tlsConn.HandshakeContext(ctx); err == nil {
+			client = imapclient.New(tlsConn, &imapclient.Options{TLSConfig: tlsConfig})
+		} else {
+			conn.Close()
+		}
 	} else {
-		client, err = imapclient.DialStartTLS(addr, &imapclient.Options{
-			TLSConfig: &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12},
-		})
+		client, err = imapclient.NewStartTLS(conn, &imapclient.Options{TLSConfig: tlsConfig})
 	}
 	if err != nil {
 		return 0, fmt.Errorf("IMAP 连接失败: %w", err)
@@ -257,7 +343,7 @@ func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 	// 拉取邮件元数据(uid + flags,最多 200 封)
 	seqset := imap.SeqSet{}
 	seqset.AddRange(1, 200)
-	fetchCmd := client.Fetch(seqset, &imap.FetchOptions{UID: true, Flags: true})
+	fetchCmd := client.Fetch(seqset, &imap.FetchOptions{UID: true, Flags: true, RFC822Size: true})
 	msgs, err := fetchCmd.Collect()
 	if err != nil {
 		return 0, fmt.Errorf("IMAP 拉取失败: %w", err)
@@ -279,6 +365,10 @@ func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 		if seen {
 			continue
 		}
+		if m.RFC822Size > maxMessageBytes(acc) {
+			logger.Warn("external IMAP message exceeds size limit", "account", acc.ID, "size", m.RFC822Size)
+			continue
+		}
 		// 获取完整正文
 		bodyCmd := client.Fetch(imap.SeqSetNum(uint32(m.UID)), &imap.FetchOptions{
 			UID:         true,
@@ -290,6 +380,10 @@ func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 		}
 		raw := bodyMsgs[0].FindBodySection(&imap.FetchItemBodySection{})
 		if len(raw) == 0 {
+			continue
+		}
+		if int64(len(raw)) > maxMessageBytes(acc) {
+			logger.Warn("external IMAP message exceeds size limit", "account", acc.ID, "size", len(raw))
 			continue
 		}
 		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)

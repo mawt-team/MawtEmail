@@ -1,9 +1,34 @@
 package api
 
 import (
+	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 )
+
+func TestClientIPIgnoresUntrustedForwardedFor(t *testing.T) {
+	s := &Server{}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "198.51.100.20:4321"
+	r.Header.Set("X-Forwarded-For", "203.0.113.10")
+	if got := s.clientIP(r); got != "198.51.100.20" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestClientIPUsesTrustedProxyChain(t *testing.T) {
+	s := &Server{trustedProxies: []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("192.168.0.0/16"),
+	}}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.5:4321"
+	r.Header.Set("X-Forwarded-For", "203.0.113.10, 192.168.1.2")
+	if got := s.clientIP(r); got != "203.0.113.10" {
+		t.Fatalf("got %q", got)
+	}
+}
 
 // TestLockedSnapshot 锁定快照只包含未过期的锁定 IP,并按解锁时间排序。
 func TestLockedSnapshot(t *testing.T) {

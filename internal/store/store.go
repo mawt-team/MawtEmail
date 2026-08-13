@@ -22,6 +22,8 @@ var ErrNotFound = errors.New("记录不存在")
 var ErrConflict = errors.New("记录已存在")
 
 // Store 封装 PostgreSQL 连接池。
+var ErrQuotaExceeded = errors.New("quota exceeded")
+
 type Store struct {
 	pool *pgxpool.Pool
 }

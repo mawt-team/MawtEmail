@@ -18,7 +18,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	// 标记当前会话:优先按 device_id 匹配,回退到 IP+UA
 	ua := r.UserAgent()
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	deviceID := r.Header.Get("X-Device-ID") // 前端在请求头中携带 device_id
 	for i := range items {
 		if deviceID != "" && items[i].DeviceID == deviceID {
@@ -59,7 +59,7 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListSessions(r.Context(), uid)
 	if err == nil {
 		for _, it := range items {
-			if it.ID == id && it.UserAgent == r.UserAgent() && it.IP == clientIP(r) {
+			if it.ID == id && it.UserAgent == r.UserAgent() && it.IP == s.clientIP(r) {
 				writeErr(w, http.StatusBadRequest, "不能撤销当前登录会话")
 				return
 			}

@@ -4,7 +4,8 @@
 http:
   addr: ":52100"        # Webmail 与 REST API 监听地址
   health_addr: ":52101" # 健康检查监听地址
-  admin_addr: ":52102"  # 管理端控制台监听地址(独立域名反代;留空不启用)
+  admin_addr: "127.0.0.1:52102"  # 管理端默认仅本机反向代理可访问; 留空禁用
+  trusted_proxies: ["127.0.0.1/32", "::1/128"] # 仅这些代理可提供 X-Forwarded-For
 
 smtp:
   inbound_addr: ":25"   # MX 收信监听地址(标准端口 25)
@@ -20,6 +21,10 @@ database:
 
 storage:
   maildir_path: "./data/maildir"
+
+external:
+  insecure_skip_verify: false
+  max_message_bytes: 52428800
 
 auth:
   jwt_secret: "CHANGE_ME_RANDOM_STRING"

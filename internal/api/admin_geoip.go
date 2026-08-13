@@ -40,6 +40,7 @@ func (s *Server) handleAdminGeoIPUpload(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "文件过大或格式错误")
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 
 	file, header, err := r.FormFile("file")
 	if err != nil {

@@ -32,10 +32,10 @@ type loginRequest struct {
 
 // loginResponse 是登录响应。
 type loginResponse struct {
-	Token          string    `json:"token"`
-	RefreshToken   string    `json:"refresh_token"`
-	User           *userView `json:"user"`
-	EvictedSessions int      `json:"evicted_sessions,omitempty"` // 登录时因设备上限被踢掉的旧会话数
+	Token           string    `json:"token"`
+	RefreshToken    string    `json:"refresh_token"`
+	User            *userView `json:"user"`
+	EvictedSessions int       `json:"evicted_sessions,omitempty"` // 登录时因设备上限被踢掉的旧会话数
 }
 
 // userView 是返回给客户端的用户信息。
@@ -61,7 +61,7 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 // login 通用登录流程;requireCaptcha 为 true 时按「登录人机验证」开关强制校验验证码;
 // requireAdmin 为 true 时额外要求用户具备管理端权限,否则返回账号不存在。
 func (s *Server) login(w http.ResponseWriter, r *http.Request, requireCaptcha bool, requireAdmin bool) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	now := time.Now()
 	if !s.limiter.allow(ip, now) {
 		writeErr(w, http.StatusTooManyRequests, "登录尝试过于频繁,请稍后再试")
@@ -69,7 +69,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, requireCaptcha bo
 	}
 
 	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
@@ -176,7 +176,7 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.
 	uaInfo := ua.Parse(uaStr)
 
 	// GeoIP 地理位置查询
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	location := ""
 	if s.geoipDB != nil {
 		location = s.geoipDB.Lookup(ip)
@@ -206,8 +206,8 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.
 		s.logger.Warn("登记会话失败", "error", err)
 	}
 	writeJSON(w, http.StatusOK, loginResponse{
-		Token:           access,
-		RefreshToken:    refresh,
+		Token:        access,
+		RefreshToken: refresh,
 		User: &userView{
 			ID:          u.ID,
 			Email:       u.Email(domainName),
@@ -228,7 +228,7 @@ type twoFARequest struct {
 // handleTwoFA 用预令牌 + 动态码换取正式令牌对。
 func (s *Server) handleTwoFA(w http.ResponseWriter, r *http.Request) {
 	var req twoFARequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PreToken == "" || req.Code == "" {
+	if err := decodeJSON(r, &req); err != nil || req.PreToken == "" || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
@@ -257,7 +257,7 @@ func (s *Server) handleTwoFA(w http.ResponseWriter, r *http.Request) {
 // handleAdminTwoFA 管理端 2FA:动态码校验通过后再校验是否具备管理端权限。
 func (s *Server) handleAdminTwoFA(w http.ResponseWriter, r *http.Request) {
 	var req twoFARequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PreToken == "" || req.Code == "" {
+	if err := decodeJSON(r, &req); err != nil || req.PreToken == "" || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
@@ -297,7 +297,7 @@ type refreshRequest struct {
 // 会话已登记:刷新前校验令牌哈希在库且未撤销(远程登出后旧令牌失效)。
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	var req refreshRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+	if err := decodeJSON(r, &req); err != nil || req.RefreshToken == "" {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
@@ -437,7 +437,7 @@ func (s *Server) auditLogin(r *http.Request, userID *int64, success bool, reason
 	if len(ua) > 512 {
 		ua = ua[:512]
 	}
-	if err := s.store.RecordLoginAudit(r.Context(), userID, clientIP(r), ua, success, reason); err != nil {
+	if err := s.store.RecordLoginAudit(r.Context(), userID, s.clientIP(r), ua, success, reason); err != nil {
 		s.logger.Warn("记录登录审计失败", "error", err)
 	}
 	if !success && userID != nil && s.bus != nil {

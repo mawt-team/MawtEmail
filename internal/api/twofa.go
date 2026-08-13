@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
@@ -45,7 +44,7 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Code == "" {
+	if err := decodeJSON(r, &req); err != nil || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请提供动态码")
 		return
 	}
@@ -74,7 +73,7 @@ func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Code == "" {
+	if err := decodeJSON(r, &req); err != nil || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请提供动态码")
 		return
 	}
@@ -107,7 +106,7 @@ func (s *Server) handle2FAStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	remaining, _ := s.store.RecoveryCodesCount(r.Context(), u.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":           u.TotpEnabled,
+		"enabled":            u.TotpEnabled,
 		"recovery_remaining": remaining,
 	})
 }

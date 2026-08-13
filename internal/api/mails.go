@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,13 +23,13 @@ var validFolders = map[string]bool{
 
 // allSentFolder 与下列虚拟文件夹是只读视图:仅供列表查询,不可作为移动目标。
 const (
-	allSentFolder        = "all_sent"
-	unreadFolder         = "unread"         // 收件箱未读
-	starredFolder        = "starred"        // 跨文件夹星标
-	recentFolder         = "recent"         // 近 7 天
-	snoozedFolder        = "snoozed"        // 稍后处理(未到点的 snooze_until)
-	subscriptionsFolder  = "subscriptions"  // 订阅邮件
-	adsFolder            = "ads"            // 广告邮件
+	allSentFolder       = "all_sent"
+	unreadFolder        = "unread"        // 收件箱未读
+	starredFolder       = "starred"       // 跨文件夹星标
+	recentFolder        = "recent"        // 近 7 天
+	snoozedFolder       = "snoozed"       // 稍后处理(未到点的 snooze_until)
+	subscriptionsFolder = "subscriptions" // 订阅邮件
+	adsFolder           = "ads"           // 广告邮件
 )
 
 // virtualFolders 只读虚拟文件夹集合(列表查询白名单)。
@@ -1082,5 +1083,20 @@ func folderRel(folder string) string {
 // decodeJSON 解析 JSON 请求体。
 func decodeJSON(r *http.Request, v any) error {
 	defer r.Body.Close()
-	return json.NewDecoder(r.Body).Decode(v)
+	limited := &io.LimitedReader{R: r.Body, N: (2 << 20) + 1}
+	dec := json.NewDecoder(limited)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if limited.N <= 0 {
+		return errors.New("JSON request body exceeds 2 MiB")
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("JSON request body must contain one value")
+		}
+		return err
+	}
+	return nil
 }

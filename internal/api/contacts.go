@@ -194,10 +194,12 @@ func (s *Server) handleExportContacts(w http.ResponseWriter, r *http.Request) {
 
 // handleImportContacts 从 .vcf 文件导入通讯录(按邮箱去重 upsert)。
 func (s *Server) handleImportContacts(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, (5<<20)+(1<<20))
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		writeErr(w, http.StatusBadRequest, "请上传 .vcf 文件")
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "请上传 .vcf 文件")

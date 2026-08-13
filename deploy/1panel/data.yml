@@ -1,0 +1,26 @@
+name: MawtEmail
+tags:
+    - 邮件服务
+title: 现代化开源邮箱服务器
+description: 现代化开源邮箱服务器,内置 SMTP、Webmail 与 REST API
+additionalProperties:
+    key: mawtemail
+    name: MawtEmail
+    tags:
+        - Email
+    shortDescZh: 现代化开源邮箱服务器
+    shortDescEn: Modern open-source mail server
+    description:
+        en: Modern open-source mail server with SMTP, Webmail and REST API
+        zh: 现代化开源邮箱服务器,内置 SMTP、Webmail 与 REST API
+    type: website
+    crossVersionUpdate: false
+    limit: 0
+    recommend: 0
+    batchInstallSupport: true
+    website: https://github.com/mawtemail/mawtemail
+    github: https://github.com/mawtemail/mawtemail
+    document: https://github.com/mawtemail/mawtemail
+    architectures:
+        - amd64
+        - arm64

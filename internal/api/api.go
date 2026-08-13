@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -26,25 +27,26 @@ import (
 
 // Server 是 HTTP API 服务的装配点,持有数据库、存储与投递路由。
 type Server struct {
-	cfg       *config.Config
-	store     *store.Store
-	storage   *storage.Storage
-	router    *smtp.Router
-	issuer    *auth.Issuer
-	hostname  string
-	logger    *slog.Logger
-	limiter   *loginLimiter
-	pixelLim  *pixelLimiter // 追踪像素端点按 IP 限流
-	bus       *events.Bus
-	metrics   *metrics.Registry
-	geoipDB   *geoip.Reader  // IP 地理位置查询(可为 nil)
-	permCache *permCache     // RBAC 权限集缓存(角色变更时整表失效)
-	startTime time.Time      // 进程启动时间(系统状态页运行时长)
+	trustedProxies []netip.Prefix
+	cfg            *config.Config
+	store          *store.Store
+	storage        *storage.Storage
+	router         *smtp.Router
+	issuer         *auth.Issuer
+	hostname       string
+	logger         *slog.Logger
+	limiter        *loginLimiter
+	pixelLim       *pixelLimiter // 追踪像素端点按 IP 限流
+	bus            *events.Bus
+	metrics        *metrics.Registry
+	geoipDB        *geoip.Reader // IP 地理位置查询(可为 nil)
+	permCache      *permCache    // RBAC 权限集缓存(角色变更时整表失效)
+	startTime      time.Time     // 进程启动时间(系统状态页运行时长)
 }
 
 // New 创建 API 服务。bus 可为 nil(禁用实时通知)。
 func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router, logger *slog.Logger, bus *events.Bus) *Server {
-	return &Server{
+	srv := &Server{
 		cfg:       cfg,
 		store:     st,
 		storage:   s,
@@ -58,6 +60,15 @@ func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router
 		permCache: newPermCache(),
 		startTime: time.Now(),
 	}
+	for _, raw := range cfg.HTTP.TrustedProxies {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			logger.Warn("ignoring invalid trusted proxy CIDR", "cidr", raw)
+			continue
+		}
+		srv.trustedProxies = append(srv.trustedProxies, prefix.Masked())
+	}
+	return srv
 }
 
 // SetMetrics 注入指标注册表(非空且配置开启时暴露 /metrics)。
@@ -109,7 +120,6 @@ func (s *Server) AdminHandler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAdminLogin)
 	mux.HandleFunc("POST /api/v1/auth/refresh", s.handleRefresh)
-	mux.HandleFunc("POST /api/v1/auth/2fa", s.handleTwoFA)
 	mux.HandleFunc("POST /api/v1/auth/admin-2fa", s.handleAdminTwoFA)
 	mux.Handle("GET /api/v1/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
 	// 管理端外观/头像持久化:与客户端同一账号共享 user_prefs

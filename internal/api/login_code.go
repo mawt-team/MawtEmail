@@ -25,7 +25,7 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请提供邮箱地址")
 		return
 	}
-	if !s.limiter.allow(clientIP(r), time.Now()) {
+	if !s.limiter.allow(s.clientIP(r), time.Now()) {
 		writeErr(w, http.StatusTooManyRequests, "请求过于频繁,请稍后再试")
 		return
 	}
@@ -66,7 +66,7 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 // handleLoginCodeVerify 用邮箱验证码登录:校验验证码后签发会话。
 // 与密码登录一致:启用 2FA 的用户仍需完成动态码校验(预令牌流程)。
 func (s *Server) handleLoginCodeVerify(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	now := time.Now()
 	if !s.limiter.allow(ip, now) {
 		writeErr(w, http.StatusTooManyRequests, "登录尝试过于频繁,请稍后再试")

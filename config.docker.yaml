@@ -4,6 +4,7 @@ http:
   addr: ":52100"
   health_addr: ":52101"
   admin_addr: ":52102"
+  trusted_proxies: []
 smtp:
   inbound_addr: ":25"
   submit_addr: ":587"
@@ -16,6 +17,9 @@ database:
   dsn: "postgres://postgres:changeme@postgres:5432/mawtemail?sslmode=disable"
 storage:
   maildir_path: "./data/maildir"
+external:
+  insecure_skip_verify: false
+  max_message_bytes: 52428800
 auth:
   jwt_secret: "changeme-generate-with-openssl-rand-hex-32"
 server:

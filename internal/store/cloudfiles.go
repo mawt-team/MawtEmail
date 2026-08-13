@@ -13,7 +13,7 @@ import (
 type CloudFile struct {
 	ID            int64      `json:"id"`
 	UserID        int64      `json:"-"`
-	FolderID      *int64     `json:"folder_id"`      // 所属文件夹(NULL=根目录)
+	FolderID      *int64     `json:"folder_id"` // 所属文件夹(NULL=根目录)
 	Filename      string     `json:"filename"`
 	ContentType   string     `json:"content_type"`
 	SizeBytes     int64      `json:"size_bytes"`
@@ -57,6 +57,52 @@ func (s *Store) CreateCloudFile(ctx context.Context, actor int64, c *CloudFile) 
 }
 
 // GetCloudFileByToken 按下载令牌查询云附件(校验未删除)。
+func (s *Store) CreateCloudFileWithinQuota(ctx context.Context, actor, quota int64, c *CloudFile) (*CloudFile, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var locked int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 AND NOT is_deleted FOR UPDATE`, c.UserID).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if c.FolderID != nil {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_folders WHERE id = $1 AND user_id = $2 AND NOT is_deleted)`, *c.FolderID, c.UserID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrNotFound
+		}
+	}
+	if quota > 0 {
+		var used int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(size_bytes), 0) FROM cloud_files WHERE user_id = $1 AND NOT is_deleted AND (is_permanent OR COALESCE(retain_until, expires_at) > now())`, c.UserID).Scan(&used); err != nil {
+			return nil, err
+		}
+		if c.SizeBytes > quota-used {
+			return nil, ErrQuotaExceeded
+		}
+	}
+	if err := scanCloudFile(tx.QueryRow(ctx, `
+		INSERT INTO cloud_files (user_id, folder_id, filename, content_type, size_bytes, storage_rel, token_hash,
+		        expires_at, retain_until, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		RETURNING `+cloudFileColumns,
+		c.UserID, c.FolderID, c.Filename, c.ContentType, c.SizeBytes, c.StorageRel, c.TokenHash,
+		c.ExpiresAt, c.RetainUntil, actor), c); err != nil {
+		return nil, translateErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 func (s *Store) GetCloudFileByToken(ctx context.Context, tokenHash string) (*CloudFile, error) {
 	c := &CloudFile{}
 	err := scanCloudFile(s.pool.QueryRow(ctx, `
@@ -223,12 +269,12 @@ func (s *Store) IncrementCloudDownload(ctx context.Context, id int64) error {
 
 // CloudFolder 是云文件文件夹。
 type CloudFolder struct {
-	ID        int64      `json:"id"`
-	UserID    int64      `json:"-"`
-	ParentID  *int64     `json:"parent_id"`
-	Name      string     `json:"name"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID        int64     `json:"id"`
+	UserID    int64     `json:"-"`
+	ParentID  *int64    `json:"parent_id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 const cloudFolderColumns = `id, user_id, parent_id, name, created_at, updated_at`
@@ -265,9 +311,13 @@ func (s *Store) CreateCloudFolder(ctx context.Context, actor, userID int64, pare
 	f := &CloudFolder{}
 	err := scanCloudFolder(s.pool.QueryRow(ctx, `
 		INSERT INTO cloud_folders (user_id, parent_id, name, created_by, updated_by)
-		VALUES ($1, $2, $3, $4, $4)
+		SELECT $1, $2, $3, $4, $4
+		WHERE $2::bigint IS NULL OR EXISTS (SELECT 1 FROM cloud_folders WHERE id = $2 AND user_id = $1 AND NOT is_deleted)
 		RETURNING `+cloudFolderColumns,
 		userID, parentID, name, actor), f)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
 	if err != nil {
 		return nil, translateErr(err)
 	}
@@ -320,7 +370,8 @@ func (s *Store) DeleteCloudFolder(ctx context.Context, actor, userID, id int64) 
 func (s *Store) MoveCloudFile(ctx context.Context, actor, userID, fileID int64, folderID *int64) error {
 	res, err := s.pool.Exec(ctx, `
 		UPDATE cloud_files SET folder_id = $3, updated_by = $4, updated_at = now()
-		WHERE id = $1 AND user_id = $2 AND NOT is_deleted`, fileID, userID, folderID, actor)
+		WHERE id = $1 AND user_id = $2 AND NOT is_deleted
+		  AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cloud_folders WHERE id = $3 AND user_id = $2 AND NOT is_deleted))`, fileID, userID, folderID, actor)
 	if err != nil {
 		return translateErr(err)
 	}

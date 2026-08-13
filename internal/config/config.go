@@ -19,14 +19,14 @@ type Config struct {
 	Storage       StorageConfig   `yaml:"storage"`
 	External      ExternalConfig  `yaml:"external"`
 	Auth          AuthConfig      `yaml:"auth"`
-	Server        ServerConfig   `yaml:"server"`
-	DKIM          DKIMConfig     `yaml:"dkim"`
-	Antispam      AntispamConfig `yaml:"antispam"`
+	Server        ServerConfig    `yaml:"server"`
+	DKIM          DKIMConfig      `yaml:"dkim"`
+	Antispam      AntispamConfig  `yaml:"antispam"`
 	Antivirus     AntivirusConfig `yaml:"antivirus"`
-	Metrics       MetricsConfig  `yaml:"metrics"`
+	Metrics       MetricsConfig   `yaml:"metrics"`
 	Translate     TranslateConfig `yaml:"translate"`
-	Limits        LimitsConfig   `yaml:"limits"`
-	MigrationsDir string         `yaml:"migrations_dir"`
+	Limits        LimitsConfig    `yaml:"limits"`
+	MigrationsDir string          `yaml:"migrations_dir"`
 }
 
 // LimitsConfig 集中配置容量与用量上限。
@@ -69,6 +69,8 @@ type HTTPConfig struct {
 	HealthAddr string `yaml:"health_addr"`
 	// AdminAddr 是管理端控制台(独立域名部署)监听地址,如 ":52102"(留空不启用)。
 	AdminAddr string `yaml:"admin_addr"`
+	// TrustedProxies lists reverse-proxy CIDRs allowed to supply X-Forwarded-For.
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 // SMTPConfig 配置 SMTP 服务。
@@ -119,6 +121,8 @@ type StorageConfig struct {
 type ExternalConfig struct {
 	// InsecureSkipVerify 为 true 时跳过外部邮箱 TLS 证书校验(自签名证书环境用,默认校验证书)。
 	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
+	// MaxMessageBytes limits one message fetched from an external mailbox.
+	MaxMessageBytes int64 `yaml:"max_message_bytes"`
 }
 
 // AuthConfig 配置认证。
@@ -205,7 +209,7 @@ func defaultConfig() *Config {
 		HTTP: HTTPConfig{
 			Addr:       ":52100",
 			HealthAddr: ":52101",
-			AdminAddr:  ":52102",
+			AdminAddr:  "127.0.0.1:52102",
 		},
 		SMTP: SMTPConfig{
 			InboundAddr: ":25",
@@ -222,6 +226,7 @@ func defaultConfig() *Config {
 		Auth: AuthConfig{
 			JWTSecret: "",
 		},
+		External: ExternalConfig{MaxMessageBytes: 50 << 20},
 		Server: ServerConfig{
 			PublicURL: "http://localhost:52100",
 		},
@@ -236,8 +241,8 @@ func defaultConfig() *Config {
 			MaxExternalAccounts:   0,
 			MaxAttachmentBytes:    25 << 20,
 			CloudMaxFileBytes:     200 << 20,
-			CloudQuotaBytes:        0,
-			MaxDevices:             0,
+			CloudQuotaBytes:       0,
+			MaxDevices:            0,
 			MailRecoveryDays:      30,
 		},
 		MigrationsDir: "./migrations",
@@ -254,6 +259,9 @@ func (c *Config) applyEnv() {
 	set("HTTP_ADDR", func(v string) { c.HTTP.Addr = v })
 	set("HEALTH_ADDR", func(v string) { c.HTTP.HealthAddr = v })
 	set("HTTP_ADMIN_ADDR", func(v string) { c.HTTP.AdminAddr = v })
+	if v := os.Getenv("MAWT_HTTP_TRUSTED_PROXIES"); v != "" {
+		c.HTTP.TrustedProxies = splitList(v)
+	}
 	set("SMTP_INBOUND_ADDR", func(v string) { c.SMTP.InboundAddr = v })
 	set("SMTP_SUBMIT_ADDR", func(v string) { c.SMTP.SubmitAddr = v })
 	set("SMTP_HOSTNAME", func(v string) { c.SMTP.Hostname = v })
@@ -269,6 +277,7 @@ func (c *Config) applyEnv() {
 	set("DATABASE_DSN", func(v string) { c.Database.DSN = v })
 	set("MAILDIR_PATH", func(v string) { c.Storage.MaildirPath = v })
 	set("EXTERNAL_INSECURE_SKIP_VERIFY", func(v string) { c.External.InsecureSkipVerify = v == "true" || v == "1" })
+	set("EXTERNAL_MAX_MESSAGE_BYTES", func(v string) { c.External.MaxMessageBytes = atoi64Or(v, c.External.MaxMessageBytes) })
 	set("JWT_SECRET", func(v string) { c.Auth.JWTSecret = v })
 	set("PUBLIC_URL", func(v string) { c.Server.PublicURL = v })
 	set("DOMAIN", func(v string) { c.Server.PrimaryDomain = v })
@@ -318,24 +327,40 @@ func atoiOr(v string, def int) int {
 
 // normalize 补齐 ":port" 写法等格式差异。
 func (c *Config) normalize() {
-	c.HTTP.Addr = ensureColon(c.HTTP.Addr)
-	c.HTTP.HealthAddr = ensureColon(c.HTTP.HealthAddr)
-	c.HTTP.AdminAddr = ensureColon(c.HTTP.AdminAddr)
-	c.SMTP.InboundAddr = ensureColon(c.SMTP.InboundAddr)
-	c.SMTP.SubmitAddr = ensureColon(c.SMTP.SubmitAddr)
-	c.SMTP.SMTPSAddr = ensureColon(c.SMTP.SMTPSAddr)
-	c.SMTP.Pop3Addr = ensureColon(c.SMTP.Pop3Addr)
-	c.SMTP.ImapAddr = ensureColon(c.SMTP.ImapAddr)
-	c.SMTP.ImapsAddr = ensureColon(c.SMTP.ImapsAddr)
+	c.HTTP.Addr = normalizeListenAddr(c.HTTP.Addr)
+	c.HTTP.HealthAddr = normalizeListenAddr(c.HTTP.HealthAddr)
+	c.HTTP.AdminAddr = normalizeListenAddr(c.HTTP.AdminAddr)
+	c.SMTP.InboundAddr = normalizeListenAddr(c.SMTP.InboundAddr)
+	c.SMTP.SubmitAddr = normalizeListenAddr(c.SMTP.SubmitAddr)
+	c.SMTP.SMTPSAddr = normalizeListenAddr(c.SMTP.SMTPSAddr)
+	c.SMTP.Pop3Addr = normalizeListenAddr(c.SMTP.Pop3Addr)
+	c.SMTP.ImapAddr = normalizeListenAddr(c.SMTP.ImapAddr)
+	c.SMTP.ImapsAddr = normalizeListenAddr(c.SMTP.ImapsAddr)
+	c.HTTP.TrustedProxies = cleanList(c.HTTP.TrustedProxies)
 	c.Server.PublicURL = strings.TrimRight(c.Server.PublicURL, "/")
 }
 
-func ensureColon(addr string) string {
+func normalizeListenAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		return addr
 	}
-	if !strings.HasPrefix(addr, ":") {
+	if !strings.Contains(addr, ":") {
 		return ":" + addr
 	}
 	return addr
+}
+
+func splitList(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
+}
+
+func cleanList(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
 }

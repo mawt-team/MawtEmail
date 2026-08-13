@@ -20,12 +20,12 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	cap := s.captchaSettings(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open":     reg.OpenRegistration,
-		"require_verify":       reg.RequireVerify,
+		"require_verify":        reg.RequireVerify,
 		"require_trusted_email": reg.RequireTrustedEmail,
-		"require_approval":     reg.RequireApproval,
-		"login_captcha":        cap.LoginEnabled,
-		"register_captcha":     cap.RegisterEnabled,
-		"primary_domain":       s.primaryDomain(r.Context()),
+		"require_approval":      reg.RequireApproval,
+		"login_captcha":         cap.LoginEnabled,
+		"register_captcha":      cap.RegisterEnabled,
+		"primary_domain":        s.primaryDomain(r.Context()),
 	})
 }
 
@@ -50,15 +50,15 @@ func splitEmail(email string) (local, dom string, ok bool) {
 func (s *Server) handleSendVerifyCode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrustedEmail string `json:"trusted_email"`
-		Lang        string `json:"lang"`
-		CaptchaID   string `json:"captcha_id"`
-		CaptchaCode string `json:"captcha_code"`
+		Lang         string `json:"lang"`
+		CaptchaID    string `json:"captcha_id"`
+		CaptchaCode  string `json:"captcha_code"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.TrustedEmail) == "" {
 		writeErr(w, http.StatusBadRequest, "请提供信任邮箱地址")
 		return
 	}
-	if !s.limiter.allow(clientIP(r), time.Now()) {
+	if !s.limiter.allow(s.clientIP(r), time.Now()) {
 		writeErr(w, http.StatusTooManyRequests, "请求过于频繁,请稍后再试")
 		return
 	}
@@ -125,7 +125,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请提供邮箱与密码")
 		return
 	}
-	if !s.limiter.allow(clientIP(r), time.Now()) {
+	if !s.limiter.allow(s.clientIP(r), time.Now()) {
 		writeErr(w, http.StatusTooManyRequests, "请求过于频繁,请稍后再试")
 		return
 	}
@@ -208,7 +208,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Status:       status,
 		// 开放注册的新用户也拿全局默认容量(0=不限)
 		QuotaBytes: s.cfg.Limits.DefaultUserQuotaBytes,
-		IsActive:  active,
+		IsActive:   active,
 	})
 	if err != nil {
 		if err == store.ErrConflict {

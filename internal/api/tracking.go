@@ -69,7 +69,7 @@ var trackPixel = []byte{
 // 令牌为随机生成(不可枚举),仅用于收件人加载正文时触发;不暴露任何用户信息。
 // 按 IP 限流,防脚本反复请求刷数据库。
 func (s *Server) handleTrackPixel(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if ip == "" {
 		ip = "unknown"
 	}

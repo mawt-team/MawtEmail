@@ -39,7 +39,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 
 	// 复用登录限流器,防止接口被用于批量探测/轰炸
-	if !s.limiter.allow(clientIP(r), time.Now()) {
+	if !s.limiter.allow(s.clientIP(r), time.Now()) {
 		writeErr(w, http.StatusTooManyRequests, "请求过于频繁,请稍后再试")
 		return
 	}

@@ -106,10 +106,12 @@ func (s *Server) handleUploadCloudFile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxCloud+(1<<20))
 	if err := r.ParseMultipartForm(maxCloud); err != nil {
 		writeErr(w, http.StatusBadRequest, "请上传文件(单文件 ≤ 200MB)")
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "请提供 file 字段")
@@ -121,12 +123,12 @@ func (s *Server) handleUploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	if filename == "" {
 		filename = "cloud-file"
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxCloud))
+	data, err := io.ReadAll(io.LimitReader(file, maxCloud+1))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "读取文件失败")
 		return
 	}
-	if int64(len(data)) >= maxCloud {
+	if int64(len(data)) > maxCloud {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("文件过大(上限 %dMB)", maxCloud/(1024*1024)))
 		return
 	}
@@ -166,7 +168,11 @@ func (s *Server) handleUploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	tokenHash := sha256Hex(token)
 	expires := time.Now().Add(cloudFileTTL)
 	retain := expires.Add(cloudRetainGrace)
-	cf, err := s.store.CreateCloudFile(r.Context(), currentUserID(r), &store.CloudFile{
+	cloudQuota := s.cfg.Limits.CloudQuotaBytes
+	if u := s.currentUser(r); u != nil {
+		cloudQuota = limitValueInt64(u.CloudQuotaBytes, cloudQuota)
+	}
+	cf, err := s.store.CreateCloudFileWithinQuota(r.Context(), currentUserID(r), cloudQuota, &store.CloudFile{
 		UserID:      currentUserID(r),
 		FolderID:    folderID,
 		Filename:    filename,
@@ -179,6 +185,14 @@ func (s *Server) handleUploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		_ = s.storage.DeleteCloudFile(rel)
+		if errors.Is(err, store.ErrQuotaExceeded) {
+			writeErr(w, http.StatusBadRequest, "cloud storage quota exceeded")
+			return
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusBadRequest, "invalid cloud folder")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "登记文件失败")
 		return
 	}

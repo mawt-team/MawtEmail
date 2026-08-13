@@ -15,12 +15,11 @@ config.local.yaml
 bin/
 certificate/
 data/
-deploy/
 docs/
 keys/
 logs/
 migrations/
-scripts/
+/scripts/
 website/
 dist/
 *.exe

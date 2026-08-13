@@ -23,9 +23,9 @@ import (
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/mawtemail/mawtemail/internal/api"
 	"github.com/mawtemail/mawtemail/internal/antispam"
 	"github.com/mawtemail/mawtemail/internal/antivirus"
+	"github.com/mawtemail/mawtemail/internal/api"
 	"github.com/mawtemail/mawtemail/internal/auth"
 	"github.com/mawtemail/mawtemail/internal/config"
 	"github.com/mawtemail/mawtemail/internal/dkim"
@@ -413,6 +413,9 @@ func main() {
 		Addr:              cfg.HTTP.Addr,
 		Handler:           apiSrv,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	// 健康检查服务
@@ -420,6 +423,10 @@ func main() {
 		Addr:              cfg.HTTP.HealthAddr,
 		Handler:           http.HandlerFunc(healthHandler),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	// 管理端控制台服务(独立域名部署;http.admin_addr 留空不启用)
@@ -429,6 +436,10 @@ func main() {
 			Addr:              cfg.HTTP.AdminAddr,
 			Handler:           apiSrv.AdminHandler(),
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       1 * time.Minute,
+			WriteTimeout:      1 * time.Minute,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    1 << 20,
 		}
 	}
 
@@ -440,7 +451,7 @@ func main() {
 	go autoTrashPurgeLoop(ctx, st, mailStorage, logger)
 
 	// 外部邮箱代收:每 15 分钟拉取启用账号的新邮件
-	go externalFetchLoop(ctx, st, mailStorage, cfg.Auth.JWTSecret, cfg.External.InsecureSkipVerify, logger)
+	go externalFetchLoop(ctx, st, mailStorage, cfg.Auth.JWTSecret, cfg.External.InsecureSkipVerify, cfg.External.MaxMessageBytes, logger)
 
 	// 日历事件提醒:每 30 秒检查到点提醒并经事件总线推送(SSE)
 	go calendarReminderLoop(ctx, st, bus, logger)
@@ -501,14 +512,14 @@ func main() {
 	// IMAP 客户端收发信服务(V2 协议兼容,内部端口;配置证书后支持 STARTTLS)
 	if cfg.SMTP.ImapAddr != "" {
 		imapSrv := &imap.Server{
-			Addr:    cfg.SMTP.ImapAddr,
-			Store:   st,
-			Storage: mailStorage,
-			Bus:     bus,
-			Logger:  logger,
-			Auth:    authenticate,
-			Metrics: reg,
-			TLSCert: tlsCert,
+			Addr:      cfg.SMTP.ImapAddr,
+			Store:     st,
+			Storage:   mailStorage,
+			Bus:       bus,
+			Logger:    logger,
+			Auth:      authenticate,
+			Metrics:   reg,
+			TLSCert:   tlsCert,
 			TLSConfig: tlsConfig,
 		}
 		go func() {
@@ -829,7 +840,7 @@ func runTrashPurge(ctx context.Context, st *store.Store, ms *storage.Storage, lo
 }
 
 // externalFetchLoop 每 15 分钟轮询一次启用代收的外部邮箱账号(参考网易多账号聚合)。
-func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, logger *slog.Logger) {
+func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, maxMessageBytes int64, logger *slog.Logger) {
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -837,13 +848,13 @@ func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runExternalFetch(ctx, st, ms, jwtSecret, insecureSkipVerify, logger)
+			runExternalFetch(ctx, st, ms, jwtSecret, insecureSkipVerify, maxMessageBytes, logger)
 		}
 	}
 }
 
 // runExternalFetch 拉取全部启用代收的外部账号。
-func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, logger *slog.Logger) {
+func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, maxMessageBytes int64, logger *slog.Logger) {
 	accounts, err := st.ListExternalAccountsForFetch(ctx)
 	if err != nil {
 		logger.Warn("查询外部代收账号失败", "error", err)
@@ -862,6 +873,7 @@ func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage,
 			ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 			UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
 			InsecureSkipVerify: insecureSkipVerify,
+			MaxMessageBytes:    maxMessageBytes,
 		}
 		added, ferr := fetch.FetchOne(ctx, st, ms, acc, logger)
 		errMsg := ""
@@ -875,6 +887,7 @@ func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage,
 		}
 	}
 }
+
 // dmarcReportLoop 每日生成并发送 DMARC 出站聚合报告(RFC 7489 rua)。
 // 启动 30 秒后先执行一次(清理积压),此后每 24 小时一次。
 func dmarcReportLoop(ctx context.Context, st *store.Store, q *queue.Queue, hostname string, logger *slog.Logger) {
