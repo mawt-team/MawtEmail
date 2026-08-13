@@ -9,7 +9,7 @@ import (
 )
 
 // Version 是服务版本号(管理端系统状态页展示;构建注入前暂为固定值)。
-const Version = "0.0.2"
+const Version = "0.0.3"
 
 // handlePublicVersion 返回公开版本信息(客户端「关于我们」页展示,无需认证)。
 func (s *Server) handlePublicVersion(w http.ResponseWriter, _ *http.Request) {
