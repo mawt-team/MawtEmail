@@ -15,15 +15,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/config"
-	"github.com/mawtemail/mawtemail/internal/events"
-	"github.com/mawtemail/mawtemail/internal/geoip"
-	"github.com/mawtemail/mawtemail/internal/metrics"
-	"github.com/mawtemail/mawtemail/internal/smtp"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
-	"github.com/mawtemail/mawtemail/internal/web"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/config"
+	"github.com/mawt-dev/MawtEmail/internal/events"
+	"github.com/mawt-dev/MawtEmail/internal/geoip"
+	"github.com/mawt-dev/MawtEmail/internal/metrics"
+	"github.com/mawt-dev/MawtEmail/internal/smtp"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/web"
 )
 
 // Server 是 HTTP API 服务的装配点,持有数据库、存储与投递路由。

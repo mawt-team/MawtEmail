@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // handleAdminListClassificationRules 返回邮件分类规则列表;可按 ?category= 过滤。

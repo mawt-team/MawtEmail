@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // noCloudLimit 当 limits.cloud_max_file_bytes=0(不限)时使用的占位值。

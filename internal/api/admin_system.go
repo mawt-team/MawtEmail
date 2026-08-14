@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/antivirus"
+	"github.com/mawt-dev/MawtEmail/internal/antivirus"
 )
 
 // Version 是服务版本号(客户端「关于我们」与管理端系统状态页展示)。
-// 构建脚本通过 -ldflags "-X github.com/mawtemail/mawtemail/internal/api.Version=<ver>" 注入;
+// 构建脚本通过 -ldflags "-X github.com/mawt-dev/MawtEmail/internal/api.Version=<ver>" 注入;
 // 未注入时为开发默认值。
 var Version = "0.0.22"
 

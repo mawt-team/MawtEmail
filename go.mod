@@ -1,4 +1,4 @@
-module github.com/mawtemail/mawtemail
+module github.com/mawt-dev/MawtEmail
 
 go 1.26
 

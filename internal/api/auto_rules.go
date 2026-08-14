@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // autoRuleRequest 是自动规则请求体。

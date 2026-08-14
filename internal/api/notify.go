@@ -6,7 +6,7 @@ import (
 	htmlpkg "html"
 	"strings"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // 通知邮件模板引擎:按 事件×语言 自定义主题与 HTML 内容;

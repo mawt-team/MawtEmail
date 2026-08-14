@@ -16,7 +16,7 @@ import (
 
 	"log/slog"
 
-	"github.com/mawtemail/mawtemail/internal/config"
+	"github.com/mawt-dev/MawtEmail/internal/config"
 )
 
 // backupCmd 执行完整备份:pg_dump 数据库 + tar 打包 Maildir。

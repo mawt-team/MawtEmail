@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // CalDAV 协议暴露(RFC 4791 最小可用子集):

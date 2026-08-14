@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // ---- 管理端:协议维护(读 system.read,写 system.write) ----

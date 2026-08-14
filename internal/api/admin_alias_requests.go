@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // adminAliasRequestView 是管理端返回的靓号别名申请视图(附加用户邮箱)。

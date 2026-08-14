@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // loginCodeGuard 按邮箱限制登录验证码:发送冷却 60 秒;

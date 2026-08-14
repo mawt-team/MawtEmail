@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // permCtxKey 是请求上下文中权限集键。

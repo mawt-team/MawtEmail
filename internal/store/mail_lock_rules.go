@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // ListMailLockRules 返回用户的敏感邮件加锁规则(按创建时间排序)。

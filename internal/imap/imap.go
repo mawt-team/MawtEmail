@@ -20,13 +20,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/events"
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/metrics"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/events"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/metrics"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // maxLine 限制单行命令长度,防恶意超长行耗尽内存。

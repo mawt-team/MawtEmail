@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/mawtemail/mawtemail/internal/metrics"
+	"github.com/mawt-dev/MawtEmail/internal/metrics"
 )
 
 const (

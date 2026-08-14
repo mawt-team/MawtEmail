@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // mailLockRuleRequest 创建/更新加锁规则的请求体。

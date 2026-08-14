@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // TestNormalizeCaptchaLegacy 旧版单一开关 enabled=true 时,登录/注册开关均继承为开。

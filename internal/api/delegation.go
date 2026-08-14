@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // handleListDelegations 返回当前用户的委托列表(授权出去的 + 收到的)。

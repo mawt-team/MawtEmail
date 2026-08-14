@@ -18,9 +18,9 @@ additionalProperties:
     limit: 0
     recommend: 0
     batchInstallSupport: true
-    website: https://github.com/mawtemail/mawtemail
-    github: https://github.com/mawtemail/mawtemail
-    document: https://github.com/mawtemail/mawtemail
+    website: https://github.com/mawt-dev/MawtEmail
+    github: https://github.com/mawt-dev/MawtEmail
+    document: https://github.com/mawt-dev/MawtEmail
     architectures:
         - amd64
         - arm64

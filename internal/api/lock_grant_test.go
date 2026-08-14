@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 func TestMailUnlockGrantBoundToAccessSessionAndExpires(t *testing.T) {

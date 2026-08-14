@@ -1,0 +1,4 @@
+# 安卓原生工程由 `npx cap add android` 生成, 不入库
+android/
+node_modules/
+*.tsbuildinfo

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/smtp"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/smtp"
 )
 
 // handleSendInviteReply 回复会议邀请(接受/暂定/拒绝):向发起人发送 METHOD:REPLY 邮件。

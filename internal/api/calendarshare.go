@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // handleListCalendarShares 返回当前用户收到的日历共享(属主列表)与共享出去的日历。

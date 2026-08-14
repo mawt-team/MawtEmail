@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 // handle2FASetup 生成 TOTP 密钥并暂存(未启用),返回密钥与 otpauth 链接。

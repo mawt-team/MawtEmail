@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mawtemail/mawtemail/internal/spf"
+	"github.com/mawt-dev/MawtEmail/internal/spf"
 )
 
 // Record 是解析后的 DMARC 策略记录。

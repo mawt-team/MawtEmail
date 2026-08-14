@@ -18,10 +18,10 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // AutomationHook 是收信后自动化钩子(过滤规则/自动回复/自动转发),由装配方(smtp.Router)注入。

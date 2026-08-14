@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // aggregateAccountView 是前端弹窗左侧账号视图。

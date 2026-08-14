@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/antivirus"
-	"github.com/mawtemail/mawtemail/internal/fetch"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/antivirus"
+	"github.com/mawt-dev/MawtEmail/internal/fetch"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 func (s *Server) externalAntivirusScanner() func(context.Context, []byte) (string, error) {

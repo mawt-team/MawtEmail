@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 // ErrBuiltinProtected 表示内置角色受保护,不可删除。

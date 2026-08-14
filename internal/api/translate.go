@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // Translator 是邮件翻译服务接口(可插拔,当前实现 LibreTranslate)。

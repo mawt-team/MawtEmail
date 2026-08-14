@@ -41,7 +41,7 @@ try {
         if ($LASTEXITCODE -eq 0 -and $rev) { $ver = "dev-$rev" }
     }
 } catch { }
-$ldflags = "-X github.com/mawtemail/mawtemail/internal/api.Version=$ver"
+$ldflags = "-X github.com/mawt-dev/MawtEmail/internal/api.Version=$ver"
 & $go build -ldflags $ldflags -o (Join-Path $root "bin\mawtemail.exe") .\cmd\mawtemail
 if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
 & $go build -ldflags $ldflags -o (Join-Path $root "bin\mawtctl.exe") .\cmd\mawtctl

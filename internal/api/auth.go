@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/events"
-	"github.com/mawtemail/mawtemail/internal/store"
-	"github.com/mawtemail/mawtemail/internal/ua"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/events"
+	"github.com/mawt-dev/MawtEmail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/ua"
 )
 
 // ctxKey 是请求上下文中的认证载荷键。

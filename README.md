@@ -1,153 +1,221 @@
+<div align="center">
+
 # MawtEmail
 
-现代化、可自托管的开源邮件服务器与 Webmail,Go + React 全栈实现。
+**Self-hosted mail server: SMTP + IMAP + POP3 + modern webmail, in a single Go binary.**
 
-MawtEmail 自带完整的 SMTP 服务器(MX 收信 / 客户端发信提交)、REST API 与
-开箱即用的 Webmail 界面,支持 DKIM 签名与 TLS 加密,一条 `docker compose up`
-即可在自有域名上运行完整邮件系统。
+<p>
+  <a href="https://github.com/mawt-dev/MawtEmail/releases"><img src="https://img.shields.io/github/v/release/mawt-dev/MawtEmail?style=for-the-badge" alt="Latest release" /></a>
+  <a href="https://github.com/mawt-dev/MawtEmail/releases"><img src="https://img.shields.io/github/downloads/mawt-dev/MawtEmail/total?style=for-the-badge" alt="Downloads" /></a>
+  <a href="https://github.com/mawt-dev/MawtEmail/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mawt-dev/MawtEmail/ci.yml?style=for-the-badge" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue?style=for-the-badge" alt="License" /></a>
+</p>
 
-## 特性
+<p>
+  <a href="https://mawt.cc"><strong>Website</strong></a>
+  ·
+  <a href="https://mail.mawt.cc"><strong>Webmail</strong></a>
+  ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-- **SMTP 服务器**:MX 收信(25)+ 客户端提交(587 STARTTLS / 465 SMTPS),入站 SPF/DKIM 验证与 DMARC 策略处置(reject 拒收 / quarantine 进 Spam)
-- **IMAP / POP3 兼容**:IMAP4rev1(52143 STARTTLS + IMAPS 993 隐式 TLS,支持 UIDPLUS/MOVE/IDLE/文件夹管理)与 POP3(52110 STLS),
-  可接入 Outlook / Foxmail / Thunderbird 等桌面客户端
-- **Webmail**:三栏式邮件界面(登录 / 收件箱 / 详情 / 写信 / 搜索),React 19 + Tailwind CSS 4;支持回复引用 / 全部回复 / 转发 / 会话视图 / 批量操作 / .eml 导出 / 打印
-- **REST API**:JWT 认证,邮件 CRUD、全文搜索、发送、批量操作、定时发送与撤回、通讯录、日历,可对接任意客户端
-- **安全**:DKIM 出站签名(RFC 6376)+ 入站验证、SPF 校验(RFC 7208)、DMARC 处置、TOTP 双因素、登录审计与异常提醒、argon2id 密码哈希
-- **反垃圾与防病毒**:灰名单(greylisting)、DNSBL 查询、Spam 文件夹、ClamAV clamd 扫描(可选,默认关闭)
-- **TLS**:STARTTLS(RFC 3207)与隐式 TLS,自签 / Let's Encrypt 证书均可;支持 ACME 自动续期;外发按 MTA-STS 强制 TLS + DANE TLSA 校验
-- **存储**:Maildir 邮件文件 + PostgreSQL 元数据,队列化异步投递(outbox,支持定时发送)
-- **运维**:Prometheus /metrics、外发队列监控、mawtctl backup 一键备份、Docker 多阶段镜像非 root 运行
-- **部署**:多阶段 Docker 镜像,非 root 运行,1Panel / Docker Compose 一键部署
+</div>
 
-## 技术栈
+## What is MawtEmail?
 
-| 层 | 技术 |
-| --- | --- |
-| 后端 | Go 1.26(自研 SMTP/JWT/Maildir,零框架依赖) |
-| 前端 | React 19 + TypeScript + Vite + Tailwind CSS 4 |
-| 数据库 | PostgreSQL 16(pgx v5,SQL 迁移) |
-| 部署 | Docker 多阶段构建 + Docker Compose |
+MawtEmail is a complete mail system you host on your own server. It talks SMTP to the internet, stores mail on disk, and gives your users a webmail client and a REST API. No mail relay needed, no per-user license — set your MX record and it starts receiving mail.
 
-## 快速开始
+<table>
+  <tr>
+    <td width="50%">
+      <h3>Full protocol stack</h3>
+      <p>Receives mail on port 25 (MX), accepts submissions on 587 (STARTTLS) and 465 (implicit TLS), and serves IMAP4rev1 on 993 for Outlook, Thunderbird and Foxmail. POP3 included.</p>
+    </td>
+    <td width="50%">
+      <h3>Webmail built in</h3>
+      <p>A React webmail client ships inside the binary: login, inbox, reading, compose, search, calendar, contacts and cloud files. No separate frontend to deploy.</p>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>Deliverability done right</h3>
+      <p>Outbound DKIM signing, inbound SPF/DKIM verification, DMARC policy handling, greylisting, DNSBL and optional ClamAV scanning. Works with Let's Encrypt or self-signed certificates.</p>
+    </td>
+    <td>
+      <h3>Single binary, two containers</h3>
+      <p>The server is one Go binary with the web frontends embedded. Deployment is one <code>docker compose up</code> (app + PostgreSQL), or a one-click install from the 1Panel app store.</p>
+    </td>
+  </tr>
+</table>
 
-### 方式一:Docker Compose(推荐生产)
+## Features
 
-详见 [deploy/README.md](deploy/README.md),包含端口开放、DNS(MX/SPF/DKIM/DMARC)
-配置、密钥生成与 1Panel 反向代理的完整指南。
+- **SMTP server** — inbound MX on 25; submission on 587 (STARTTLS) and 465 (implicit TLS); STARTTLS per RFC 3207
+- **IMAP / POP3** — IMAP4rev1 with UIDPLUS / MOVE / IDLE and folder management on 993; POP3 with STLS
+- **Webmail** — three-pane client in React 19 + Tailwind CSS 4: conversation view, reply / forward, batch operations, .eml export, scheduled sending and recall
+- **Admin console** — separate control panel (domain / users / aliases / mail groups / outbox queue / DMARC reports) served from the same binary on its own port
+- **Security** — DKIM (RFC 6376), SPF (RFC 7208), DMARC, TOTP 2FA, argon2id password hashing, login audit and device management
+- **Antispam & antivirus** — greylisting, DNSBL, spam folder, optional ClamAV scanning
+- **Storage** — Maildir files + PostgreSQL metadata, async outbox queue with retry
+- **Operations** — Prometheus `/metrics`, one-command backup, health endpoint, non-root Docker image
 
-### 方式二:本地开发
+## Quick start
 
-前置:Go 1.26+、Node 22+、PostgreSQL 16。
+### Docker Compose (any Linux server)
 
 ```bash
-# 1. 初始化数据库
-createdb mawtemail
-
-# 2. 配置
-cp config.example.yaml config.yaml
-# 编辑 config.yaml:database.dsn / auth.jwt_secret
-
-# 3. 启动后端(自动执行迁移,监听 52100/52101/25/587)
-go run ./cmd/mawtemail -config config.yaml
-
-# 4. 启动前端(开发服务器,代理到 52100)
-cd web
-npm install
-npm run dev
+git clone https://github.com/mawt-dev/MawtEmail.git
+cd MawtEmail
+cp .env.example .env
+# edit .env: POSTGRES_PASSWORD and MAWT_JWT_SECRET
+docker compose up -d --build
 ```
 
-创建域名与用户:
+On first start the server creates the admin account `admin@<your-domain>` and prints a generated password to the container log:
+
+```bash
+docker compose logs mawtemail | grep 默认管理员
+```
+
+Then point your DNS at the server (MX / SPF / DKIM / DMARC records) and open `http://<server>:52100`. The complete walkthrough — ports, DNS, keys, reverse proxy, 1Panel — is in [deploy/README.md](deploy/README.md).
+
+### 1Panel app store (one click)
+
+`deploy/1panel/` is a ready-made 1Panel app package: upload it to `/opt/1panel/resource/apps/local`, hit "Update app list" in the app store, and install with the domain / hostname / public URL you want. The init script generates the DKIM key and prints the DNS record for you. See [deploy/1panel/README.md](deploy/1panel/README.md).
+
+### From source (development)
+
+Requires Go 1.26+, Node 22+, PostgreSQL 16.
+
+```bash
+createdb mawtemail
+cp config.example.yaml config.yaml   # set database.dsn and auth.jwt_secret
+go run ./cmd/mawtemail -config config.yaml   # runs migrations automatically, serves :52100
+
+cd web && npm install && npm run dev         # frontend dev server, proxies /api to :52100
+```
+
+Create the first domain and user:
 
 ```bash
 go run ./cmd/mawtctl -config config.yaml domain-add --name example.com --primary
 go run ./cmd/mawtctl -config config.yaml user-add --domain example.com --local alice --password 'strong-password' --admin
 ```
 
-生成 DKIM 密钥与 TLS 证书:
+## Desktop & mobile clients
 
-```bash
-go run ./cmd/mawtctl dkim-gen --domain example.com --selector mawtemail --out keys/dkim.pem
-go run ./cmd/mawtctl tls-gen --hosts mail.example.com,localhost --out keys
-go run ./cmd/mawtctl -config config.yaml backup --out backups   # 完整备份(pg_dump + maildir)
-```
+- **Webmail** — bundled with the server, works on any browser. The public instance runs at <https://mail.mawt.cc>.
+- **Windows package** — `MawtEmail-windows-amd64.zip` (server binary + mawtctl + sample config) in [Releases](https://github.com/mawt-dev/MawtEmail/releases).
+- **Android package** — `MawtEmail-android.apk` (webmail wrapped as a native app) in [Releases](https://github.com/mawt-dev/MawtEmail/releases).
 
-### 一键构建(Windows)
+## Database schema
+
+Schema is versioned as numbered SQL migrations in [`migrations/`](migrations/) and applied automatically at startup. [`db/schema.sql`](db/schema.sql) is a merged snapshot of all migrations, regenerated with:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+powershell -ExecutionPolicy Bypass -File scripts\export-db.ps1
 ```
 
-产物:前端内嵌进后端二进制,`bin/mawtemail.exe` 单文件即可运行。
+## REST API
 
-## 测试
-
-```bash
-# 后端单测(API 处理器)
-go test ./...
-
-# 前端单测/组件测试(Vitest + Testing Library)
-cd web && npm test
-
-# 前端端到端冒烟(Playwright,需先启动服务)
-# 登录 → 收件箱 → 写信发送 → 主题切换
-npx playwright install chromium   # 首次
-npm run test:e2e
-```
-
-GitHub Actions CI 见 `.github/workflows/ci.yml`(Go vet/test + 前端构建 + Vitest)。
-
-## REST API 概览
-
-| 方法 | 路径 | 说明 |
+| Method | Path | Description |
 | --- | --- | --- |
-| POST | `/api/v1/auth/login` | 登录,返回 JWT |
-| POST | `/api/v1/auth/refresh` | 刷新令牌 |
-| POST | `/api/v1/auth/forgot-password` | 忘记密码(邮件发送重置链接) |
-| POST | `/api/v1/auth/reset-password` | 用一次性令牌重置密码 |
-| GET | `/api/v1/me` | 当前用户信息 |
-| GET | `/api/v1/mailboxes` | 邮箱文件夹列表 |
-| GET | `/api/v1/mails` | 邮件列表(分页/文件夹过滤,含会话线程) |
-| GET | `/api/v1/mails/{id}` | 邮件详情(含正文/附件) |
-| GET | `/api/v1/mails/{id}/raw` | 下载原始 .eml |
-| PATCH | `/api/v1/mails/{id}` | 标记已读/未读、移动文件夹 |
-| DELETE | `/api/v1/mails/{id}` | 删除邮件 |
-| POST | `/api/v1/mails/batch` | 批量删除/移动/标记 |
-| GET | `/api/v1/search` | 全文搜索(发件人/主题/正文) |
-| POST | `/api/v1/send` | 发送邮件(支持回复/转发/定时发送) |
-| GET | `/api/v1/outbox` | 待发队列(定时发送/可撤回) |
-| DELETE | `/api/v1/outbox/{id}` | 撤回未投递邮件 |
-| GET/POST/PUT/DELETE | `/api/v1/contacts` | 通讯录(写信自动补全) |
-| GET/POST/PUT/DELETE | `/api/v1/calendar/events` | 日历事件 |
+| POST | `/api/v1/auth/login` | Login, returns JWT |
+| POST | `/api/v1/auth/refresh` | Refresh token |
+| GET | `/api/v1/me` | Current user |
+| GET | `/api/v1/mailboxes` | Folder list |
+| GET | `/api/v1/mails` | Mail list (paging, folder filter, threads) |
+| GET | `/api/v1/mails/{id}` | Mail detail (body / attachments) |
+| GET | `/api/v1/mails/{id}/raw` | Download original .eml |
+| PATCH / DELETE | `/api/v1/mails/{id}` | Flag / move / delete |
+| POST | `/api/v1/mails/batch` | Batch delete / move / flag |
+| GET | `/api/v1/search` | Full-text search |
+| POST | `/api/v1/send` | Send (reply / forward / scheduled) |
+| GET | `/api/v1/outbox` | Outbox queue (scheduled / recall) |
+| GET/POST/PUT/DELETE | `/api/v1/contacts` | Contacts |
+| GET/POST/PUT/DELETE | `/api/v1/calendar/events` | Calendar events |
 
-除登录/刷新/重置外均需请求头 `Authorization: Bearer <token>`。
+All endpoints except login / refresh / reset require `Authorization: Bearer <token>`.
 
-## 项目结构
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Backend | Go 1.26 (self-contained SMTP / IMAP / POP3 / JWT, no framework) |
+| Frontend | React 19 + TypeScript + Vite 6 + Tailwind CSS 4 |
+| Database | PostgreSQL 16 (pgx v5, SQL migrations) |
+| Storage | Maildir |
+| Deployment | Multi-stage Docker image + Docker Compose + 1Panel app package |
+
+## Project structure
 
 ```
-cmd/mawtemail       服务主程序(HTTP + SMTP + 投递队列)
-cmd/mawtctl         管理 CLI(域名/用户/密钥)
-internal/api        REST API + JWT 认证
-internal/smtp       SMTP 服务器(STARTTLS / SMTPS / AUTH / 收信)
-internal/dkim       DKIM 签名与验证(RFC 6376)
-internal/queue      投递队列(outbox,异步重试)
-internal/storage    Maildir 存储
-internal/store      PostgreSQL 访问
-internal/mailparse  邮件解析(MIME)
-web/                React Webmail 前端
-migrations/         SQL 迁移
-deploy/             生产部署文档(Docker Compose / 1Panel)
+cmd/mawtemail       Server entry (HTTP + SMTP + delivery queue)
+cmd/mawtctl         Admin CLI (domains / users / keys / backup)
+internal/api        REST API + JWT auth
+internal/smtp       SMTP server (STARTTLS / SMTPS / AUTH / inbound)
+internal/imap       IMAP4rev1 server
+internal/pop3       POP3 server
+internal/dkim       DKIM signing & verification
+internal/queue      Outbox delivery queue
+internal/storage    Maildir storage
+internal/store      PostgreSQL access
+web/                Webmail client (React)
+admin/              Admin console (React)
+migrations/         Numbered SQL migrations (auto-applied)
+db/                 Merged schema snapshot (generated)
+deploy/             Production deployment guide + 1Panel app package
 ```
 
-## 安全
+## FAQ
 
-- 密码 argon2id 哈希存储(OWASP 推荐参数),JWT 签名认证
-- SMTP 支持 STARTTLS 与隐式 TLS,证书可自定义
-- 入站(MX)邮件自动做 SPF 校验,结果写入 Received-SPF 头
-- 容器以非 root 用户运行,密钥目录只读挂载
-- DKIM 密钥仅存于服务器,DNS 只发布公钥
+<details>
+<summary><strong>Can I send mail to Gmail / Outlook with this?</strong></summary>
 
-## 许可证
+Yes, provided your server is reachable and properly configured: open port 25 in and out (most cloud providers block outbound 25 by default — request an unblock), set MX / SPF / DKIM / DMARC records, and ideally a PTR record for your mail hostname. The guide in [deploy/README.md](deploy/README.md) covers all of it.
+</details>
+
+<details>
+<summary><strong>Do I need a mail relay service?</strong></summary>
+
+No. MawtEmail delivers directly to recipient MX servers. A relay is only useful if your provider refuses to unblock port 25.
+</details>
+
+<details>
+<summary><strong>Where are mails stored?</strong></summary>
+
+Message files in Maildir format under the `maildata` volume; envelopes, flags and indexes in PostgreSQL. No mail content goes into the database.
+</details>
+
+<details>
+<summary><strong>How do I back up?</strong></summary>
+
+`mawtctl backup` dumps the database and copies the mail store. In Docker: `docker compose exec mawtemail mawtctl backup`. Also back up the `keys/` directory (DKIM private key, TLS certificates).
+</details>
+
+<details>
+<summary><strong>Is registration open by default?</strong></summary>
+
+No. Self-registration is off; the admin creates users with `mawtctl user-add`. It can be enabled in the admin console (registration settings) with trusted-email verification, review, and domain whitelist options.
+</details>
+
+<details>
+<summary><strong>How do I report a bug or request a feature?</strong></summary>
+
+Open an issue on <a href="https://github.com/mawt-dev/MawtEmail/issues">GitHub Issues</a>.
+</details>
+
+## Star history
+
+<a href="https://www.star-history.com/#mawt-dev/MawtEmail&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mawt-dev/MawtEmail&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mawt-dev/MawtEmail&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=mawt-dev/MawtEmail&type=Date" />
+  </picture>
+</a>
+
+## License
 
 [Apache License 2.0](LICENSE)
 

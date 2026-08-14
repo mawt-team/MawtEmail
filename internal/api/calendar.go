@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // calendarEventRequest 是日历事件请求体(start_at/end_at 为 RFC3339 或本地时间)。

@@ -14,14 +14,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/antispam"
-	"github.com/mawtemail/mawtemail/internal/dmarc"
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/events"
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/queue"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/antispam"
+	"github.com/mawt-dev/MawtEmail/internal/dmarc"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/events"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/queue"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // ErrLocalUserNotFound 表示收件人是本地域但不存在的用户。

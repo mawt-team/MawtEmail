@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/mawtemail/mawtemail/internal/config"
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/config"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // limitValue 返回账户级额度值:nil→全局默认,0→不限(返回 0),>0→具体值。

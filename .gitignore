@@ -19,6 +19,7 @@ data/
 docs/
 keys/
 logs/
+website/
 dist/
 *.exe
 internal/web/dist/

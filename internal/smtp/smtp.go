@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/metrics"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/metrics"
 )
 
 // MaxMessageSize 单封邮件大小上限(25 MiB)。

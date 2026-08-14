@@ -1,0 +1,17 @@
+{
+  "name": "mawtemail-mobile",
+  "version": "0.0.22",
+  "description": "MawtEmail Android app (Capacitor wrapper of the webmail client)",
+  "private": true,
+  "scripts": {
+    "sync": "npx cap sync android",
+    "open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.2.0",
+    "@capacitor/core": "^7.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.2.0"
+  }
+}

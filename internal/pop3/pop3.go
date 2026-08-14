@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/metrics"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/metrics"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // Server 是 POP3 服务。

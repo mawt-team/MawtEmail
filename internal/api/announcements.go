@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/events"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/events"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // ---- 管理端:通知公告维护(读 system.read,写 system.write) ----

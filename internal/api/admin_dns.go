@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 // dnsRecordCheck 是一条 DNS 配置记录的期望值与其在线检测结果。

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 // TestPermSetHas 权限码命中判断。

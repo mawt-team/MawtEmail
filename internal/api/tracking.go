@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // handleListTracking 返回当前发件人所有开启追踪的邮件列表(按收件人展开)。

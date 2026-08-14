@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
 )
 
 // handleLockStatus 返回安全锁启用状态(不返回哈希)。

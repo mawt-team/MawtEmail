@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 )
 
 // 管理端「注册设置 / 人机验证 / 登录爆破限制 / 站点品牌 / 邮件模板」API。

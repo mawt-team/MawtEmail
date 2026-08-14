@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 func TestParseSeqSet(t *testing.T) {

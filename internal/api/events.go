@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/auth"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/auth"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // handleEvents 以 Server-Sent Events 向已认证用户推送实时事件(如新邮件)。

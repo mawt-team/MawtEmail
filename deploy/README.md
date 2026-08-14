@@ -47,6 +47,21 @@ Internet
 
 ## 3. 部署方式选择
 
+### 方式 0: 一键脚本(全新服务器最快)
+
+```bash
+# 先拉仓库
+apt-get update && apt-get install -y git curl
+git clone https://github.com/mawt-dev/MawtEmail.git && cd MawtEmail
+
+# 一条命令: 装 Docker → 生成密钥 → 启动 → 打印 DKIM 记录
+sudo bash deploy/install.sh -d example.com
+```
+
+脚本会依次完成: 安装 Docker → 生成 JWT 密钥 / DKIM 私钥 / TLS 自签证书 →
+写入 `.env` → `docker compose up` → 打印管理员初始密码与 DNS 配置清单。
+可选参数: `-s <SMTP主机名>`、`-p <公网地址>`、`--skip-docker`(已装 Docker 时)。
+
 ### 方式 A:1Panel 应用商店一键安装(推荐)
 
 1. 在服务器构建镜像:仓库根目录执行 `docker build -t mawtemail:0.1.0 .`

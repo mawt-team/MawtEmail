@@ -3,7 +3,7 @@ package api
 import (
 	"testing"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 func TestAdminAccessRequiresPermission(t *testing.T) {

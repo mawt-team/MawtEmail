@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/domain"
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/smtp"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/smtp"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // sendRequest 是发信请求体(JSON 模式)。

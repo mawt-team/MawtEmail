@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/mailparse"
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/mailparse"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // 合法文件夹名白名单(收件箱/已发送/垃圾箱/草稿/垃圾邮件/归档)。

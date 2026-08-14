@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mawtemail/mawtemail/internal/storage"
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/storage"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 func TestScanMessagePolicy(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/mawtemail/mawtemail/internal/store"
+	"github.com/mawt-dev/MawtEmail/internal/store"
 )
 
 // recoveryFolder 是可恢复区在用户 Maildir 下的目录名(与 Trash/Spam 同级)。

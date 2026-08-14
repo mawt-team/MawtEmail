@@ -22,8 +22,8 @@ jobs:
       - name: Repository safety checks
         shell: bash
         run: |
-          if git grep -n -I -E 'mawt[.]cc|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'; then
-            echo "Forbidden domain or private key material found"
+          if git grep -n -I -E 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'; then
+            echo "Forbidden private key material found"
             exit 1
           fi
           test "$(git ls-files 'migrations/*.sql' | wc -l)" -ge 50
@@ -51,12 +51,6 @@ jobs:
       - name: Admin tests
         working-directory: admin
         run: npm test -- --run
-
-      - name: Website install & build
-        working-directory: website
-        run: |
-          npm ci
-          npm run build
 
       - name: Copy admin into embed dir
         run: |
