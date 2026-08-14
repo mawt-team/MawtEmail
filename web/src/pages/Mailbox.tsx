@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, BellRing, Settings2, Paperclip, Wand2 } from "lucide-react";
 import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
 import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, PasswordInput, Button } from "@/components/ui";
+import { sanitizeHtml } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
 import { useDragResize } from "@/lib/useDragResize";
@@ -45,6 +46,79 @@ const LABEL_FOLDER_PREFIX = "label:";
 
 // 只读虚拟视图(列表查询白名单,不可作为移动目标)
 const VIRTUAL_FOLDERS = new Set(["unread", "starred", "recent", "snoozed", "subscriptions", "ads"]);
+
+// escHtml 完整 HTML 转义(打印/源码新窗口渲染用,防 XSS)
+function escHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// connectSSE 用 fetch + ReadableStream 订阅 SSE:支持 Authorization 头,
+// token 不落 URL/代理日志(EventSource 无法携带自定义头);自动断线重连。
+function connectSSE(
+  token: string,
+  onEvent: (type: string, data: string) => void
+): () => void {
+  let closed = false;
+  const abort = new AbortController();
+  const scheduleRetry = (delay: number) => {
+    if (closed) return;
+    setTimeout(() => {
+      if (!closed) void run();
+    }, delay);
+  };
+  const run = async () => {
+    try {
+      const res = await fetch("/api/v1/events", {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: abort.signal,
+      });
+      if (!res.ok || !res.body) {
+        scheduleRetry(5000);
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let eventType = "message";
+      let dataLines: string[] = [];
+      const dispatch = () => {
+        if (dataLines.length > 0) {
+          onEvent(eventType, dataLines.join("\n"));
+          dataLines = [];
+        }
+        eventType = "message";
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          for (const line of frame.split("\n")) {
+            const l = line.trim();
+            if (l.startsWith("event:")) eventType = l.slice(6).trim();
+            else if (l.startsWith("data:")) dataLines.push(l.slice(5).trimStart());
+          }
+          dispatch();
+        }
+      }
+      scheduleRetry(5000); // 正常断开(服务端重启)后自动重连
+    } catch {
+      if (!closed && !abort.signal.aborted) scheduleRetry(3000);
+    }
+  };
+  void run();
+  return () => {
+    closed = true;
+    abort.abort();
+  };
+}
 
 type FolderScope =
   | { type: "qv"; view: string }
@@ -251,11 +325,10 @@ export default function Mailbox() {
       [{ id: Date.now() + Math.random(), kind, text, ts: Date.now() }, ...prev].slice(0, 20)
     );
 
-  // SSE 实时新邮件通知:收到 new_mail 事件即刷新列表/未读数
+  // SSE 实时新邮件通知:收到 new_mail 事件即刷新列表/未读数。
+  // 用 fetch 流式连接(Authorization 头),token 不落 URL/代理日志。
   useEffect(() => {
     if (!token) return;
-    const onLoginAlert = () => setLoginAlert(true);
-    const es = new EventSource(`/api/v1/events?token=${encodeURIComponent(token)}`);
     const refresh = () => {
       qc.invalidateQueries({ queryKey: ["mails"] });
       qc.invalidateQueries({ queryKey: ["search"] });
@@ -267,68 +340,69 @@ export default function Mailbox() {
       bc.onmessage = refresh;
     }
     const broadcast = () => bc?.postMessage("refresh");
-    es.addEventListener("new_mail", () => {
-      refresh();
-      broadcast();
-      pushNotif("mail", t("mailbox.new_mail"));
-      // 桌面通知:偏好启用 + 授权 + 页面在后台时弹出
-      try {
-        if (
-          notifyRef.current.enabled &&
-          "Notification" in window &&
-          Notification.permission === "granted" &&
-          document.hidden
-        ) {
-          new Notification(useBrand.getState().siteName, { body: t("mailbox.new_mail"), tag: "new-mail" });
+    const handlers: Record<string, (data: string) => void> = {
+      new_mail: () => {
+        refresh();
+        broadcast();
+        pushNotif("mail", t("mailbox.new_mail"));
+        // 桌面通知:偏好启用 + 授权 + 页面在后台时弹出
+        try {
+          if (
+            notifyRef.current.enabled &&
+            "Notification" in window &&
+            Notification.permission === "granted" &&
+            document.hidden
+          ) {
+            new Notification(useBrand.getState().siteName, { body: t("mailbox.new_mail"), tag: "new-mail" });
+          }
+          // 提示音:偏好启用 + 页面在后台时播放
+          if (notifyRef.current.sound && document.hidden) {
+            playNewMailBeep();
+          }
+        } catch {
+          /* 通知失败不影响功能 */
         }
-        // 提示音:偏好启用 + 页面在后台时播放
-        if (notifyRef.current.sound && document.hidden) {
-          playNewMailBeep();
-        }
-      } catch {
-        /* 通知失败不影响功能 */
-      }
-    });
-    es.addEventListener("login_alert", onLoginAlert);
-    // 邮件群 @成员提醒:触发铃铛刷新
-    es.addEventListener("mention", () => {
-      setMentionSignal((n) => n + 1);
-      pushNotif("mail", t("mailbox.new_mention"));
-    });
-    // 日历事件提醒到点:toast 提示(后台时补桌面通知)
-    es.addEventListener("calendar_reminder", (ev) => {
-      let title = t("calendar.reminder_title");
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as { title?: string };
-        if (data.title) title = `${title}: ${data.title}`;
-      } catch { /* 忽略解析失败 */ }
-      pushNotif("calendar", title);
-      toast(title);
-      try {
-        if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-          new Notification(useBrand.getState().siteName, { body: title, tag: "calendar-reminder" });
-        }
-      } catch { /* 忽略 */ }
-    });
-    // 待办任务提醒到点:与日历提醒同一处理方式
-    es.addEventListener("task_reminder", (ev) => {
-      let title = t("tasks.reminder");
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as { title?: string };
-        if (data.title) title = `${title}: ${data.title}`;
-      } catch { /* 忽略解析失败 */ }
-      pushNotif("calendar", title);
-      toast(title);
-      try {
-        if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-          new Notification(useBrand.getState().siteName, { body: title, tag: "task-reminder" });
-        }
-      } catch { /* 忽略 */ }
-    });
+      },
+      login_alert: () => setLoginAlert(true),
+      // 邮件群 @成员提醒:触发铃铛刷新
+      mention: () => {
+        setMentionSignal((n) => n + 1);
+        pushNotif("mail", t("mailbox.new_mention"));
+      },
+      // 日历事件提醒到点:toast 提示(后台时补桌面通知)
+      calendar_reminder: (data) => {
+        let title = t("calendar.reminder_title");
+        try {
+          const parsed = JSON.parse(data) as { title?: string };
+          if (parsed.title) title = `${title}: ${parsed.title}`;
+        } catch { /* 忽略解析失败 */ }
+        pushNotif("calendar", title);
+        toast(title);
+        try {
+          if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
+            new Notification(useBrand.getState().siteName, { body: title, tag: "calendar-reminder" });
+          }
+        } catch { /* 忽略 */ }
+      },
+      // 待办任务提醒到点:与日历提醒同一处理方式
+      task_reminder: (data) => {
+        let title = t("tasks.reminder");
+        try {
+          const parsed = JSON.parse(data) as { title?: string };
+          if (parsed.title) title = `${title}: ${parsed.title}`;
+        } catch { /* 忽略解析失败 */ }
+        pushNotif("calendar", title);
+        toast(title);
+        try {
+          if (notifyRef.current.enabled && "Notification" in window && Notification.permission === "granted" && document.hidden) {
+            new Notification(useBrand.getState().siteName, { body: title, tag: "task-reminder" });
+          }
+        } catch { /* 忽略 */ }
+      },
+    };
+    const disconnect = connectSSE(token, (type, data) => handlers[type]?.(data));
     return () => {
-      es.removeEventListener("new_mail", refresh);
-      es.removeEventListener("login_alert", onLoginAlert);
-      es.close();
+      disconnect();
       bc?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -929,25 +1003,25 @@ export default function Mailbox() {
         break;
       }
       case "print": {
-        // 打印(I36):纯文本正文新窗口打印
+        // 打印(I36):纯文本正文新窗口打印(完整转义防 XSS)
         api.get<MailDetail>(`/mails/${m.id}`).then((d) => {
           const w = window.open("", "_blank");
           if (!w) return;
-          w.document.write(`<pre style="white-space:pre-wrap;font-family:inherit">${d.body_text.replace(/</g, "&lt;")}</pre>`);
+          w.document.write(`<pre style="white-space:pre-wrap;font-family:inherit">${escHtml(d.body_text)}</pre>`);
           w.document.close();
           w.print();
         }).catch(() => {});
         break;
       }
       case "view_source": {
-        // 查看源码(I36):原始 RFC 5322 文本新窗口展示
+        // 查看源码(I36):原始 RFC 5322 文本新窗口展示(完整转义防 XSS)
         const tk2 = useAuthStore.getState().token;
         fetch(`/api/v1/mails/${m.id}/raw`, { headers: tk2 ? { Authorization: `Bearer ${tk2}` } : {} })
           .then((res) => (res.ok ? res.text() : Promise.reject()))
           .then((txt) => {
             const w = window.open("", "_blank");
             if (!w) return;
-            w.document.write(`<pre style="white-space:pre-wrap">${txt.replace(/</g, "&lt;")}</pre>`);
+            w.document.write(`<pre style="white-space:pre-wrap">${escHtml(txt)}</pre>`);
             w.document.close();
           })
           .catch(() => {});
@@ -1240,74 +1314,77 @@ export default function Mailbox() {
   // 键盘快捷键:j/k 上下移动、Enter 打开、r 回复、f 转发、e 归档(移入垃圾箱)、# 删除、Esc 关闭、? 提示
   const listRef2 = useRef<Mail[]>(mails);
   listRef2.current = mails;
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const target = e.target as HTMLElement;
-      // 输入框/编辑器内不触发
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) {
-        return;
-      }
-      const list = listRef2.current;
-      if (list.length === 0) return;
-      const idx = list.findIndex((m) => m.id === selectedId);
-      const current = idx >= 0 ? idx : -1;
-      switch (e.key) {
-        case "j":
-          e.preventDefault();
-          setSelectedId(list[Math.min(current + 1, list.length - 1)].id);
-          break;
-        case "k":
-          e.preventDefault();
-          setSelectedId(list[Math.max(current - 1, 0)].id);
-          break;
-        case "Enter":
-          e.preventDefault();
-          if (selectedId === null && list.length > 0) setSelectedId(list[0].id);
-          break;
-        case "r":
-          e.preventDefault();
-          if (detailQuery.data) openReply(detailQuery.data);
-          break;
-        case "f":
-          e.preventDefault();
-          if (detailQuery.data) openForward(detailQuery.data);
-          break;
-        case "s":
-          e.preventDefault();
-          if (detailQuery.data) starMutation.mutate({ id: detailQuery.data.id, starred: !detailQuery.data.starred });
-          break;
-        case "e":
-          e.preventDefault();
-          if (selectedId !== null) batchMutation.mutate({ ids: [selectedId], action: "move", folder: "trash" });
-          break;
-        case "#":
-        case "Delete":
-          e.preventDefault();
-          if (selectedId !== null) deleteMutation.mutate(selectedId);
-          break;
-        case "Escape":
-          if (composeOpen) {
-            closeCompose();
-          } else if (settingsCat) {
-            setSettingsCat(null);
-          } else {
-            setSelectedId(null);
-            setSelectedIds(new Set());
-          }
-          break;
-        case "?":
-          e.preventDefault();
-          setShowShortcuts((v) => !v);
-          break;
-      }
+  // 处理器经 ref 调用:监听只注册一次,避免每次渲染重建(同时闭包始终拿到最新状态)
+  const onKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKeyRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement;
+    // 输入框/编辑器内不触发
+    if (
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.isContentEditable
+    ) {
+      return;
     }
+    const list = listRef2.current;
+    if (list.length === 0) return;
+    const idx = list.findIndex((m) => m.id === selectedId);
+    const current = idx >= 0 ? idx : -1;
+    switch (e.key) {
+      case "j":
+        e.preventDefault();
+        setSelectedId(list[Math.min(current + 1, list.length - 1)].id);
+        break;
+      case "k":
+        e.preventDefault();
+        setSelectedId(list[Math.max(current - 1, 0)].id);
+        break;
+      case "Enter":
+        e.preventDefault();
+        if (selectedId === null && list.length > 0) setSelectedId(list[0].id);
+        break;
+      case "r":
+        e.preventDefault();
+        if (detailQuery.data) openReply(detailQuery.data);
+        break;
+      case "f":
+        e.preventDefault();
+        if (detailQuery.data) openForward(detailQuery.data);
+        break;
+      case "s":
+        e.preventDefault();
+        if (detailQuery.data) starMutation.mutate({ id: detailQuery.data.id, starred: !detailQuery.data.starred });
+        break;
+      case "e":
+        e.preventDefault();
+        if (selectedId !== null) batchMutation.mutate({ ids: [selectedId], action: "move", folder: "trash" });
+        break;
+      case "#":
+      case "Delete":
+        e.preventDefault();
+        if (selectedId !== null) deleteMutation.mutate(selectedId);
+        break;
+      case "Escape":
+        if (composeOpen) {
+          closeCompose();
+        } else if (settingsCat) {
+          setSettingsCat(null);
+        } else {
+          setSelectedId(null);
+          setSelectedIds(new Set());
+        }
+        break;
+      case "?":
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        break;
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => onKeyRef.current(e);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   // 生成回复引用正文(纯文本 + HTML 引用块)
   function buildQuote(m: MailDetail): { body: string; html: string } {
@@ -1321,7 +1398,8 @@ export default function Mailbox() {
     const html =
       `<br/><br/><blockquote style="border-left:3px solid #888;padding-left:12px;color:#999;margin:8px 0 0">` +
       `${esc(head).replace(/\n/g, "<br/>")}` +
-      `${m.html_body || esc(m.body_text || "").replace(/\n/g, "<br/>")}` +
+      // 原 HTML 正文先经净化器再拼入,防恶意邮件把载荷带进回复草稿
+      `${m.html_body ? sanitizeHtml(m.html_body) : esc(m.body_text || "").replace(/\n/g, "<br/>")}` +
       `</blockquote>`;
     return { body: text, html };
   }

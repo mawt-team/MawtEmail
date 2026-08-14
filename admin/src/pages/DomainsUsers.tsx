@@ -376,15 +376,24 @@ export default function DomainsUsers() {
                 <button
                   className="text-ink-500 hover:text-danger cursor-pointer"
                   title={t("domains.delete")}
-                  onClick={() => setConfirm({
-                    title: `${t("domains.delete")} ${d.name}?`,
-                    message: t("domains.delete_confirm"),
-                    fn: async () => {
-                      await api.del(`/admin/domains/${d.id}`);
-                      if (sel === d.id) setSel(null);
-                      await loadDomains();
-                    },
-                  })}
+                  onClick={() => {
+                    // 高危级联操作:必须输入域名全名确认,防误触删除整域数据
+                    const input = window.prompt(t("domains.delete_confirm_type").replace("{name}", d.name), "");
+                    if (!input || input.trim() !== d.name) return;
+                    setConfirm({
+                      title: `${t("domains.delete")} ${d.name}?`,
+                      message: t("domains.delete_confirm"),
+                      fn: async () => {
+                        await api.del(`/admin/domains/${d.id}`);
+                        // 重新拉取域列表,删除当前选中域后回落到剩余第一个域
+                        const ds = await api.get<Domain[]>("/admin/domains");
+                        setDomains(ds);
+                        const next = ds.find((x) => x.id !== d.id) ?? ds[0];
+                        if (sel === d.id) setSel(next?.id ?? null);
+                        if (next) await loadUsers(next.id);
+                      },
+                    });
+                  }}
                 >
                   <Trash2 className="size-3.5" />
                 </button>

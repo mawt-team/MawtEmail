@@ -489,6 +489,12 @@ func (s *Store) ListMailsByLabel(ctx context.Context, userID, labelID int64, pag
 	if size < 1 || size > 100 {
 		size = 50
 	}
+	// 归属校验:标签必须属于当前用户,防 label_id 存在性枚举
+	var ownerID int64
+	if err := s.pool.QueryRow(ctx,
+		`SELECT user_id FROM mail_labels WHERE id = $1 AND NOT is_deleted`, labelID).Scan(&ownerID); err != nil || ownerID != userID {
+		return nil, 0, ErrNotFound
+	}
 	var total int64
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(*) FROM mail_label_links lk

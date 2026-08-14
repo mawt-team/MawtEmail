@@ -259,6 +259,7 @@ export const zhCN: Record<string, string> = {
   "compose.link": "插入链接",
   "compose.clear_format": "清除格式",
   "compose.link_prompt": "输入链接地址(https://...)",
+  "compose.link_invalid": "仅支持 http/https/mailto 链接",
   "compose.max_files": "最多添加 10 个附件",
   "compose.max_size": "附件总大小不能超过 {max}",
   "compose.send_failed": "发送失败",

@@ -48,9 +48,10 @@ export default function Overview() {
         ]);
         setDomains(ds);
         setOutbox(stats);
-        // DMARC 报告:后端单页上限 100,循环拉全量保证通过率统计完整
+        // DMARC 报告:后端单页上限 100,循环拉全量保证通过率统计完整;
+        // 最多 20 页(2000 条)防止后端分页异常时无限循环雪崩
         const allReps: DMARCReport[] = [];
-        for (let p = 1; ; p++) {
+        for (let p = 1; p <= 20; p++) {
           const page = await api.get<{ items: DMARCReport[]; total: number }>(`/admin/dmarc-reports?page=${p}&size=100`);
           allReps.push(...(page.items ?? []));
           if (allReps.length >= (page.total ?? 0) || (page.items ?? []).length === 0) break;

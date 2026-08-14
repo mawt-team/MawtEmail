@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { UserPlus, ShieldCheck, ShieldAlert, Globe, ImagePlus, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
 import { Button, Card, Input, PageHeader, Switch, toast } from "@/components/ui";
 import { useBrand } from "@/store/brand";
 import { useI18n } from "@/i18n";
@@ -35,6 +36,10 @@ interface BrandSettings {
 // 配额为账户级能力(创建用户/用户详情按账户设置),概览页提供配额统计,不再展示全局默认值。
 export default function Settings() {
   const { t } = useI18n();
+  // 写权限裁剪:仅 system.write 可操作(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [reg, setReg] = useState<RegistrationSettings | null>(null);
   const [cap, setCap] = useState<CaptchaSettings | null>(null);
   const [whitelist, setWhitelist] = useState("");
@@ -148,7 +153,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={reg?.open_registration ?? false}
-            disabled={!reg}
+            disabled={!reg || !canWrite}
             onChange={(v) => reg && void saveReg({ ...reg, open_registration: v })}
           />
         </div>
@@ -159,7 +164,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={reg?.require_trusted_email ?? false}
-            disabled={!reg}
+            disabled={!reg || !canWrite}
             onChange={(v) => reg && void saveReg({ ...reg, require_trusted_email: v })}
           />
         </div>
@@ -170,7 +175,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={reg?.require_approval ?? false}
-            disabled={!reg}
+            disabled={!reg || !canWrite}
             onChange={(v) => reg && void saveReg({ ...reg, require_approval: v })}
           />
         </div>
@@ -184,9 +189,11 @@ export default function Settings() {
               onChange={(e) => setWhitelist(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && saveWhitelist()}
             />
-            <Button variant="outline" size="sm" className="shrink-0" onClick={saveWhitelist}>
-              {t("common.confirm")}
-            </Button>
+            {canWrite && (
+              <Button variant="outline" size="sm" className="shrink-0" onClick={saveWhitelist}>
+                {t("common.confirm")}
+              </Button>
+            )}
           </div>
           <p className="mt-2 text-[11px] text-ink-500">{t("settings.reg_whitelist_hint")}</p>
         </div>
@@ -210,7 +217,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={cap?.login_enabled ?? false}
-            disabled={!cap}
+            disabled={!cap || !canWrite}
             onChange={(v) => void saveCap({ ...cap!, login_enabled: v })}
           />
         </div>
@@ -223,7 +230,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={cap?.register_enabled ?? false}
-            disabled={!cap}
+            disabled={!cap || !canWrite}
             onChange={(v) => void saveCap({ ...cap!, register_enabled: v })}
           />
         </div>
@@ -245,7 +252,7 @@ export default function Settings() {
           </div>
           <Switch
             checked={limit?.enabled ?? true}
-            disabled={!limit}
+            disabled={!limit || !canWrite}
             onChange={(v) => limit && void saveLimit({ ...limit, enabled: v })}
           />
         </div>
@@ -303,9 +310,11 @@ export default function Settings() {
           </div>
           <p className="mt-3 text-[11px] text-ink-500">{t("settings.limit_hint")}</p>
           <div className="mt-4 flex justify-end border-t border-ink-700 pt-4">
-            <Button size="sm" disabled={!limit} onClick={() => limit && void saveLimit(limit)}>
-              {t("common.save")}
-            </Button>
+            {canWrite && (
+              <Button size="sm" disabled={!limit} onClick={() => limit && void saveLimit(limit)}>
+                {t("common.save")}
+              </Button>
+            )}
           </div>
         </div>
       </Card>
@@ -359,9 +368,11 @@ export default function Settings() {
         </div>
 
         <div className="mt-5 flex justify-end border-t border-ink-700 pt-4">
-          <Button size="sm" disabled={!brand} onClick={() => void saveBrand()}>
-            {t("common.save")}
-          </Button>
+          {canWrite && (
+            <Button size="sm" disabled={!brand} onClick={() => void saveBrand()}>
+              {t("common.save")}
+            </Button>
+          )}
         </div>
       </Card>
     </div>

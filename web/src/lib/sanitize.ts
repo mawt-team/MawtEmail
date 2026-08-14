@@ -57,16 +57,22 @@ const DANGEROUS_TAGS = new Set([
   "script", "style", "iframe", "object", "embed", "link", "meta", "base",
 ]);
 
-// 只允许 http/https/mailto 链接与 data:image 图片
-function safeUrl(url: string): boolean {
+// 只允许 http/https/mailto/# 链接;data: 仅允许非 SVG 图片用于 img[src]
+// (data:image/svg+xml 可含脚本,禁止用于 href 与 img src,防 XSS 链)
+function safeUrl(url: string, isImageSrc: boolean): boolean {
   const u = url.trim().toLowerCase();
-  return (
+  if (
     u.startsWith("http://") ||
     u.startsWith("https://") ||
     u.startsWith("mailto:") ||
-    u.startsWith("#") ||
-    u.startsWith("data:image/")
-  );
+    u.startsWith("#")
+  ) {
+    return true;
+  }
+  if (isImageSrc && u.startsWith("data:image/") && !u.startsWith("data:image/svg")) {
+    return true;
+  }
+  return false;
 }
 
 export function sanitizeHtml(html: string): string {
@@ -118,7 +124,7 @@ export function sanitizeHtml(html: string): string {
             el.removeAttribute(attr.name);
             continue;
           }
-          if ((name === "href" || name === "src") && !safeUrl(attr.value)) {
+          if ((name === "href" || name === "src") && !safeUrl(attr.value, name === "src")) {
             el.removeAttribute(attr.name);
           }
           // 安全浏览沙箱:外链改写为本地跳转确认页(显示真实域名 + 风险提示)

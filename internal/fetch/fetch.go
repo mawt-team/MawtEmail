@@ -196,7 +196,11 @@ func dialPOP3(ctx context.Context, acc *Account) (*pop3Conn, error) {
 		return nil, err
 	}
 	if acc.UseTLS {
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: acc.Host, MinVersion: tls.VersionTLS12})
+		tlsConn := tls.Client(conn, &tls.Config{
+			ServerName:         acc.Host,
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: acc.InsecureSkipVerify, // 与 IMAP 分支一致
+		})
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			conn.Close()
 			return nil, err

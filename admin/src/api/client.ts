@@ -19,27 +19,52 @@ async function rawRequest(path: string, init: RequestInit): Promise<Response> {
   return fetch(`/api/v1${path}`, { ...init, headers });
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let res = await rawRequest(path, init);
-  if (res.status === 401 && !path.startsWith("/auth/")) {
-    const { refreshToken } = useAuthStore.getState();
-    if (refreshToken) {
+// 刷新令牌单飞 Promise:并发 401 共享同一次刷新;后端已启用轮换,
+// 成功后必须保存新 refresh_token,否则旧令牌立即失效。
+let refreshPromise: Promise<boolean> | null = null;
+
+// 导出供 App 层会话恢复使用(访问令牌只存内存,刷新页面后需 refresh 恢复)
+export async function refreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
       try {
+        const { refreshToken } = useAuthStore.getState();
+        if (!refreshToken) return false;
         const r = await fetch("/api/v1/auth/refresh", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken }),
         });
         if (r.ok) {
-          const data = (await r.json()) as { token: string };
-          useAuthStore.getState().setToken(data.token);
-          res = await rawRequest(path, init);
-        } else {
-          useAuthStore.getState().clear();
+          const data = (await r.json()) as {
+            token: string;
+            refresh_token?: string;
+          };
+          if (data.refresh_token) {
+            useAuthStore.getState().setTokens(data.token, data.refresh_token);
+          } else {
+            useAuthStore.getState().setToken(data.token);
+          }
+          return true;
         }
+        useAuthStore.getState().clear();
+        return false;
       } catch {
         useAuthStore.getState().clear();
+        return false;
+      } finally {
+        refreshPromise = null;
       }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  let res = await rawRequest(path, init);
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    if (await refreshSession()) {
+      res = await rawRequest(path, init);
     }
   }
   return res;
@@ -90,5 +115,6 @@ export const api = {
     request(path, { method: "PUT", body: JSON.stringify(body) }).then((r) =>
       parse<T>(r)
     ),
-  del: (path: string) => request(path, { method: "DELETE" }).then(() => {}),
+  del: <T>(path: string) =>
+    request(path, { method: "DELETE" }).then((r) => parse<T>(r)),
 };

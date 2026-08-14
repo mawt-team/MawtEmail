@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/mailparse"
 	"github.com/mawtemail/mawtemail/internal/smtp"
 )
@@ -44,6 +45,12 @@ func (s *Server) handleSendInviteReply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "该邮件不是会议邀请")
 		return
 	}
+	// 邀请组织者来自入站 ICS 解析(外部可控),投递前必须校验,
+	// 防止伪造 ORGANIZER 把回复重定向到任意地址或注入邮件头。
+	if err := domain.ValidateAddress(m.InviteOrganizer); err != nil {
+		writeErr(w, http.StatusBadRequest, "邀请组织者地址无效")
+		return
+	}
 
 	from := claimsFrom(r).Email
 	statusLabel := map[string]string{"accepted": "已接受", "tentative": "暂定", "declined": "已拒绝"}[req.Status]
@@ -74,13 +81,17 @@ func (s *Server) handleSendEventInvite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
-	// 去重 + 过滤空地址
+	// 去重 + 过滤空地址,并逐条校验格式(防邮件头/SMTP 命令注入与开放投递)
 	seen := map[string]bool{}
 	var attendees []string
 	for _, a := range req.Attendees {
 		a = strings.TrimSpace(a)
 		if a == "" || seen[a] {
 			continue
+		}
+		if err := domain.ValidateAddress(a); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		seen[a] = true
 		attendees = append(attendees, a)

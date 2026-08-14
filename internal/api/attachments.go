@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -89,7 +90,7 @@ func (s *Server) handleDownloadAllAttachments(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			continue
 		}
-		fw, err := zw.Create(a.Filename)
+		fw, err := zw.Create(zipSafeName(a.Filename))
 		if err != nil {
 			continue
 		}
@@ -135,13 +136,23 @@ func (s *Server) handleDownloadBatchAttachments(w http.ResponseWriter, r *http.R
 			if err != nil {
 				continue
 			}
-			fw, err := zw.Create(prefix + a.Filename)
+			fw, err := zw.Create(prefix + zipSafeName(a.Filename))
 			if err != nil {
 				continue
 			}
 			_, _ = io.Copy(fw, rd)
 		}
 	}
+}
+
+// zipSafeName 清洗 zip 条目文件名:仅保留文件名部分,防附件名中的
+// ../ 路径穿越(zip-slip)进入 zip 条目。
+func zipSafeName(name string) string {
+	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
+	if name == "" || name == "." || name == "/" {
+		return "attachment"
+	}
+	return name
 }
 
 // handleDownloadAttachment 流式下载指定附件。

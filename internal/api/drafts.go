@@ -131,11 +131,7 @@ func (s *Server) handleUpdateDraft(w http.ResponseWriter, r *http.Request) {
 	// 保留原 Message-ID,避免草稿多次保存后 ID 变化
 	data = replaceMessageID(data, m.MessageID)
 
-	// 删除旧文件,写入新文件(同一 Drafts 目录)
-	if err := s.storage.DeleteMessage(domainName, u.LocalPart, m.MaildirRel); err != nil {
-		writeErr(w, http.StatusInternalServerError, "删除旧草稿失败")
-		return
-	}
+	// 先写新文件(原子:写失败不删旧草稿),DB 索引更新成功后再清理旧文件
 	rel, err := s.storage.SaveToFolder(domainName, u.LocalPart, "Drafts", data)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存草稿失败")
@@ -160,8 +156,16 @@ func (s *Server) handleUpdateDraft(w http.ResponseWriter, r *http.Request) {
 		Priority: meta.Priority,
 	}
 	if err := s.store.UpdateMailContent(r.Context(), uid, uid, id, idx); err != nil {
+		// 索引更新失败:回滚新文件,保留旧草稿
+		_ = s.storage.DeleteMessage(domainName, u.LocalPart, rel)
 		writeErr(w, http.StatusInternalServerError, "更新草稿索引失败")
 		return
+	}
+	// 索引更新成功后再清理旧文件(先删旧后写新的旧逻辑在写失败时会丢草稿)
+	if m.MaildirRel != rel {
+		if err := s.storage.DeleteMessage(domainName, u.LocalPart, m.MaildirRel); err != nil {
+			s.logger.Warn("清理旧草稿文件失败", "id", id, "error", err)
+		}
 	}
 
 	updated, err := s.store.GetMail(r.Context(), uid, id)

@@ -112,6 +112,7 @@ func (s *Server) handle2FAStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGenerateRecovery 生成 2FA 恢复码(仅启用 2FA 后可用),明文仅返回一次。
+// 需验证当前密码或有效动态码,防止令牌泄露后被静默作废旧恢复码。
 func (s *Server) handleGenerateRecovery(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
 	u, _, err := s.store.GetUserByEmail(r.Context(), emailFromClaims(r))
@@ -121,6 +122,20 @@ func (s *Server) handleGenerateRecovery(w http.ResponseWriter, r *http.Request) 
 	}
 	if !u.TotpEnabled {
 		writeErr(w, http.StatusBadRequest, "请先启用双因素认证")
+		return
+	}
+	var req struct {
+		Password string `json:"password"` // 当前密码(与动态码二选一)
+		Code     string `json:"code"`     // 当前 TOTP 动态码
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	// 二次确认:密码或动态码任一通过即可(防自动化脚本直接调用)
+	ok, perr := auth.VerifyPassword(u.PasswordHash, req.Password)
+	if (perr != nil || !ok) && !auth.VerifyTOTP(u.TotpSecret, req.Code) {
+		writeErr(w, http.StatusUnauthorized, "请提供当前密码或动态码进行确认")
 		return
 	}
 	codes, err := s.store.GenerateRecoveryCodes(r.Context(), uid, uid, 10)

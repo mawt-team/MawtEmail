@@ -31,8 +31,15 @@ import (
 // maxLine 限制单行命令长度,防恶意超长行耗尽内存。
 const maxLine = 64 * 1024
 
+// maxLiteralBytes 是 APPEND/其他 literal 数据的最大字节数,
+// 与 SMTP MaxMessageSize 对齐,防恶意声明超大 literal 耗尽内存。
+const maxLiteralBytes = 25 << 20
+
 // idleTimeout 是 IDLE 最长持续时间(RFC 2177 建议 29 分钟),超时断开连接。
 const idleTimeout = 29 * time.Minute
+
+// idlePollInterval 是 IDLE 期间探测客户端输入(DONE)的轮询间隔。
+const idlePollInterval = 500 * time.Millisecond
 
 // readIdle 是普通连接的最长读等待,超时断开。
 const readIdle = 30 * time.Minute
@@ -291,7 +298,11 @@ func (ses *session) readLine() (string, error) {
 }
 
 // readLiteral 读取 literal 数据:<n> 字节后跟 CRLF。
+// n 由调用方先校验(不得为负且不超 maxLiteralBytes),这里再防御一次防 panic。
 func (ses *session) readLiteral(n int) ([]byte, error) {
+	if n < 0 || n > maxLiteralBytes {
+		return nil, errors.New("literal 大小超出上限")
+	}
 	data := make([]byte, n)
 	if _, err := readFull(ses.r, data); err != nil {
 		return nil, err
@@ -976,6 +987,10 @@ func (ses *session) append(tag, arg string) {
 		ses.bad(tag, "APPEND literal 大小非法")
 		return
 	}
+	if size > maxLiteralBytes {
+		ses.bad(tag, fmt.Sprintf("APPEND 邮件超过大小上限 %d 字节", maxLiteralBytes))
+		return
+	}
 	head := strings.TrimSpace(arg[:lb])
 
 	var folder string
@@ -1068,6 +1083,16 @@ type saveResult struct {
 
 // saveMessage 把一封邮件写入指定文件夹并建立索引,返回其 ID 与存储路径。
 func (ses *session) saveMessage(folder string, data []byte, t time.Time) (*saveResult, error) {
+	// 配额原子预扣:不足时直接拒绝(与 SMTP 投递共用同一原子检查,防 TOCTOU)
+	if err := ses.srv.Store.TryReserveUsedBytes(ses.ctx, ses.userID, int64(len(data))); err != nil {
+		return nil, err
+	}
+	reserved := true
+	defer func() {
+		if reserved {
+			_ = ses.srv.Store.AdjustUsedBytes(ses.ctx, ses.userID, ses.userID, -int64(len(data)))
+		}
+	}()
 	var rel string
 	var err error
 	if folder == "inbox" {
@@ -1112,7 +1137,7 @@ func (ses *session) saveMessage(folder string, data []byte, t time.Time) (*saveR
 		_ = ses.srv.Storage.DeleteMessage(ses.domainName, ses.localPart, rel)
 		return nil, err
 	}
-	_ = ses.srv.Store.AdjustUsedBytes(ses.ctx, ses.userID, ses.userID, int64(len(data)))
+	reserved = false // 预扣保留为最终用量,不再重复累加
 	m, err := ses.srv.Store.GetMailByRel(ses.ctx, ses.userID, rel)
 	if err != nil {
 		return nil, err
@@ -1433,10 +1458,14 @@ func (ses *session) expunge(tag string, byUID bool, uidSet string) {
 // expungeSeq 永久删除序号 seq 的消息并发出 EXPUNGE 响应。
 func (ses *session) expungeSeq(seq int) {
 	ms := ses.mbox.msgs[seq-1]
-	if err := ses.srv.Store.DeleteMail(ses.ctx, ses.userID, ses.userID, ms.m.ID); err == nil {
-		_ = ses.srv.Storage.DeleteMessage(ses.domainName, ses.localPart, ms.m.MaildirRel)
-		_ = ses.srv.Store.AdjustUsedBytes(ses.ctx, ses.userID, ses.userID, -ms.m.SizeBytes)
+	if err := ses.srv.Store.DeleteMail(ses.ctx, ses.userID, ses.userID, ms.m.ID); err != nil {
+		// 删除失败:不更新内存快照也不发 EXPUNGE,避免客户端误以为删除成功
+		ses.srv.Logger.Warn("EXPUNGE 删除失败", "mail_id", ms.m.ID, "error", err)
+		ses.reply("* NO EXPUNGE 删除失败")
+		return
 	}
+	_ = ses.srv.Storage.DeleteMessage(ses.domainName, ses.localPart, ms.m.MaildirRel)
+	_ = ses.srv.Store.AdjustUsedBytes(ses.ctx, ses.userID, ses.userID, -ms.m.SizeBytes)
 	ses.mbox.msgs = append(ses.mbox.msgs[:seq-1], ses.mbox.msgs[seq:]...)
 	ses.reply(fmt.Sprintf("* %d EXPUNGE", seq))
 }
@@ -1463,33 +1492,23 @@ func (ses *session) closeMailbox(tag string) {
 // ---------------------------------------------------------------------------
 
 // idle 处理 IDLE:进入等待状态,收到新邮件事件时发 EXISTS,收到 DONE 后恢复。
+// 采用单 goroutine 短超时轮询:事件与客户端输入都由主循环串行处理,
+// 避免旧实现中读 goroutine 与主循环并发读同一 bufio.Reader 的数据竞争。
 func (ses *session) idle(tag string) {
 	if ses.mbox == nil {
 		ses.no(tag, "尚未选择文件夹")
 		return
 	}
 	ses.reply("+ idling")
-	lineCh := make(chan string, 1)
-	go func() {
-		line, err := ses.readLine()
-		if err != nil {
-			lineCh <- ""
-			return
-		}
-		lineCh <- strings.TrimSpace(line)
-	}()
 
 	timer := time.NewTimer(idleTimeout)
 	defer timer.Stop()
+	poll := time.NewTicker(idlePollInterval)
+	defer poll.Stop()
+	// 退出前清除读超时,恢复主循环阻塞读
+	defer ses.conn.SetReadDeadline(time.Time{})
 	for {
 		select {
-		case line := <-lineCh:
-			if strings.EqualFold(line, "DONE") {
-				ses.ok(tag, "IDLE completed")
-				return
-			}
-			ses.bad(tag, "IDLE 期间只能输入 DONE")
-			return
 		case ev := <-ses.evCh:
 			if ev.Type == events.TypeNewMail && ev.UserID == ses.userID {
 				ses.reloadMailbox()
@@ -1499,6 +1518,21 @@ func (ses *session) idle(tag string) {
 			ses.reply("* BYE 空闲超时")
 			return
 		case <-ses.ctx.Done():
+			return
+		case <-poll.C:
+			// 短超时探测客户端输入:有 DONE 则退出 IDLE,其余输入视为非法
+			if err := ses.conn.SetReadDeadline(time.Now()); err != nil {
+				return
+			}
+			line, err := ses.readLine()
+			if err != nil {
+				continue // 无输入(超时)或临时错误,继续等待事件
+			}
+			if strings.EqualFold(strings.TrimSpace(line), "DONE") {
+				ses.ok(tag, "IDLE completed")
+			} else {
+				ses.bad(tag, "IDLE 期间只能输入 DONE")
+			}
 			return
 		}
 	}

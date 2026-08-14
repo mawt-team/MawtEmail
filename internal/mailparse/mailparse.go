@@ -452,6 +452,9 @@ func AddThreadHeaders(data []byte, inReplyTo, references string) []byte {
 	if inReplyTo == "" {
 		return data
 	}
+	// 防御邮件头注入:剥离 CR/LF,限制长度(RFC 5322 msg-id 不超过约 998 字符)
+	inReplyTo = sanitizeHeaderValue(inReplyTo)
+	references = sanitizeHeaderValue(references)
 	extra := "In-Reply-To: " + inReplyTo + "\r\n"
 	if references != "" {
 		extra += "References: " + references + "\r\n"
@@ -466,6 +469,16 @@ func AddThreadHeaders(data []byte, inReplyTo, references string) []byte {
 		}
 	}
 	return data
+}
+
+// sanitizeHeaderValue 清洗拼入邮件头的用户输入:剥离 CR/LF(防头注入)
+// 并截断到合理长度(防超长头)。
+func sanitizeHeaderValue(v string) string {
+	v = strings.ReplaceAll(strings.ReplaceAll(v, "\r", ""), "\n", "")
+	if len(v) > 512 {
+		v = v[:512]
+	}
+	return v
 }
 
 const mimeBoundary = "mawt-msg-boundary-7f3a"

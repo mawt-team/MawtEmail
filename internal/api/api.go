@@ -37,6 +37,8 @@ type Server struct {
 	logger         *slog.Logger
 	limiter        *loginLimiter
 	pixelLim       *pixelLimiter // 追踪像素端点按 IP 限流
+	sendLim        *sendLimiter   // 发信频率按用户限流
+	loginCodeGuard *loginCodeGuard // 登录邮箱验证码防轰炸/防枚举
 	bus            *events.Bus
 	metrics        *metrics.Registry
 	geoipDB        *geoip.Reader // IP 地理位置查询(可为 nil)
@@ -47,18 +49,20 @@ type Server struct {
 // New 创建 API 服务。bus 可为 nil(禁用实时通知)。
 func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router, logger *slog.Logger, bus *events.Bus) *Server {
 	srv := &Server{
-		cfg:       cfg,
-		store:     st,
-		storage:   s,
-		router:    r,
-		issuer:    auth.NewIssuer(cfg.Auth.JWTSecret),
-		hostname:  cfg.SMTP.Hostname,
-		logger:    logger,
-		limiter:   newLoginLimiter(),
-		pixelLim:  newPixelLimiter(),
-		bus:       bus,
-		permCache: newPermCache(),
-		startTime: time.Now(),
+		cfg:            cfg,
+		store:          st,
+		storage:        s,
+		router:         r,
+		issuer:         auth.NewIssuer(cfg.Auth.JWTSecret),
+		hostname:       cfg.SMTP.Hostname,
+		logger:         logger,
+		limiter:        newLoginLimiter(),
+		pixelLim:       newPixelLimiter(),
+		sendLim:        newSendLimiter(),
+		loginCodeGuard: newLoginCodeGuard(),
+		bus:            bus,
+		permCache:      newPermCache(),
+		startTime:      time.Now(),
 	}
 	for _, raw := range cfg.HTTP.TrustedProxies {
 		prefix, err := netip.ParsePrefix(raw)
@@ -96,6 +100,7 @@ func (s *Server) StartJanitor(ctx context.Context) {
 				now := time.Now()
 				s.limiter.cleanup(30*time.Minute, now)
 				s.pixelLim.cleanup(10*time.Minute, now)
+				s.sendLim.cleanup(10*time.Minute, now)
 			}
 		}
 	}()

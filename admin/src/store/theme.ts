@@ -117,17 +117,21 @@ export function applyAppearance(s: Appearance & { theme: Theme }) {
     el.style.removeProperty("--t-accent-300");
   }
   // 自定义背景:纯色覆盖 ink 表面色,图片则设 body 背景层
+  // 仅接受合法图片 data URL 或 hex 色值,防任意字符串注入 CSS url()
   if (s.accent === "custom" && s.customBg) {
-    if (s.customBg.startsWith("data:")) {
+    const bg = s.customBg.trim();
+    const isImage = /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(bg);
+    const isColor = /^#[0-9a-fA-F]{3,8}$/.test(bg);
+    if (isImage) {
       el.style.removeProperty("--t-ink-950");
       el.style.removeProperty("--t-ink-900");
-      document.body.style.backgroundImage = `url("${s.customBg}")`;
+      document.body.style.backgroundImage = `url("${bg}")`;
       document.body.style.backgroundSize = "cover";
       document.body.style.backgroundPosition = "center";
       document.body.style.backgroundAttachment = "fixed";
-    } else {
-      el.style.setProperty("--t-ink-950", s.customBg);
-      el.style.setProperty("--t-ink-900", s.customBg);
+    } else if (isColor) {
+      el.style.setProperty("--t-ink-950", bg);
+      el.style.setProperty("--t-ink-900", bg);
       document.body.style.backgroundImage = "";
       document.body.style.backgroundSize = "";
       document.body.style.backgroundPosition = "";

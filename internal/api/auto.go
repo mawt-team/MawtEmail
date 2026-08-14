@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/mawtemail/mawtemail/internal/domain"
 )
@@ -61,6 +62,12 @@ func (s *Server) handlePutPrefs(w http.ResponseWriter, r *http.Request) {
 	req.SetDelaySendMinutesFor(accountKey, req.DelaySendMinutes)
 	req.SetBlacklistFor(accountKey, blacklistArr)
 	req.SetWhitelistFor(accountKey, whitelistArr)
+	// 自动回复主题防邮件头注入:剥离 CR/LF 并限制长度
+	req.AutoReplySubject = strings.TrimSpace(
+		strings.ReplaceAll(strings.ReplaceAll(req.AutoReplySubject, "\r", ""), "\n", ""))
+	if len(req.AutoReplySubject) > 200 {
+		req.AutoReplySubject = req.AutoReplySubject[:200]
+	}
 	req.SetAutoReplyFor(accountKey, req.AutoReplyEnabled, req.AutoReplySubject, req.AutoReplyBody)
 	req.SetForwardFor(accountKey, req.ForwardEnabled, req.ForwardAddress)
 	if req.ForwardEnabled && req.ForwardAddress != "" {

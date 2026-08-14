@@ -254,6 +254,7 @@ export const enUS: Record<string, string> = {
   "compose.link": "Insert link",
   "compose.clear_format": "Clear formatting",
   "compose.link_prompt": "Enter link URL (https://...)",
+  "compose.link_invalid": "Only http/https/mailto links are supported",
   "compose.max_files": "Up to 10 attachments",
   "compose.max_size": "Total attachment size cannot exceed {max}",
   "compose.send_failed": "Send failed",

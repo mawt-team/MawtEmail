@@ -81,6 +81,23 @@ func (s *Server) resolveLabelInput(r *http.Request, req labelRequest) (store.Lab
 			accountID = 0
 		}
 	}
+	// 账号归属校验:外部账号 ID 必须是当前用户自己的(防写入任意账号 ID 造成数据污染)
+	if accountID > 0 {
+		accs, err := s.store.ListExternalAccounts(r.Context(), uid)
+		if err != nil {
+			return in, errors.New("查询外部账号失败")
+		}
+		owned := false
+		for _, a := range accs {
+			if a.ID == accountID {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			return in, errors.New("账号不存在")
+		}
+	}
 
 	// 2) 处理 group_id
 	if req.GroupID != nil {

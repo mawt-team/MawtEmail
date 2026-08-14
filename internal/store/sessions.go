@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -71,6 +72,10 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash strin
 			userID, ip, ua).Scan(scanDest(&existing)...)
 	}
 
+	// 非 NoRows 错误(连接/DB 故障)必须返回,不能静默跳过设备数限制
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, err
+	}
 	if err == nil {
 		// 同设备复用:更新令牌哈希、活动时间和解析字段
 		_, uErr := s.pool.Exec(ctx, `
@@ -151,6 +156,18 @@ func (s *Store) TouchSession(ctx context.Context, tokenHash string) {
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE user_sessions SET last_seen_at = now(), updated_at = now()
 		WHERE token_hash = $1 AND NOT is_deleted`, tokenHash)
+}
+
+// RotateSessionToken 刷新令牌轮换:用新令牌哈希替换旧哈希(旧令牌立即失效)。
+// 返回是否命中一个活跃会话(未命中表示会话已撤销,调用方应拒绝刷新)。
+func (s *Store) RotateSessionToken(ctx context.Context, oldHash, newHash string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE user_sessions SET token_hash = $2, last_seen_at = now(), updated_at = now()
+		WHERE token_hash = $1 AND revoked_at IS NULL AND NOT is_deleted`, oldHash, newHash)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ListSessions 列出用户的活跃会话(不含已撤销)。

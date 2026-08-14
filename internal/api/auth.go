@@ -94,12 +94,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, requireCaptcha bo
 	}
 	if !u.IsActive {
 		s.limiter.fail(ip, now)
+		// 待审核/禁用统一返回与密码错误一致的响应,防账号状态枚举
 		if u.Status == "pending_review" {
 			s.auditLogin(r, &u.ID, false, "pending review")
-			writeErr(w, http.StatusForbidden, "账号待管理员审核,请耐心等待")
-			return
+		} else {
+			s.auditLogin(r, &u.ID, false, "inactive")
 		}
-		s.auditLogin(r, &u.ID, false, "inactive")
 		writeErr(w, http.StatusUnauthorized, "邮箱或密码错误")
 		return
 	}
@@ -231,6 +231,13 @@ type twoFARequest struct {
 
 // handleTwoFA 用预令牌 + 动态码换取正式令牌对。
 func (s *Server) handleTwoFA(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	now := time.Now()
+	// 防 TOTP 暴力枚举:与登录共用同一 IP 限流器(失败计数/锁定)
+	if !s.limiter.allow(ip, now) {
+		writeErr(w, http.StatusTooManyRequests, "验证尝试过于频繁,请稍后再试")
+		return
+	}
 	var req twoFARequest
 	if err := decodeJSON(r, &req); err != nil || req.PreToken == "" || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
@@ -249,17 +256,26 @@ func (s *Server) handleTwoFA(w http.ResponseWriter, r *http.Request) {
 	if !auth.VerifyTOTP(u.TotpSecret, req.Code) {
 		// 动态码错误时尝试恢复码(一次性,存哈希)
 		if ok, rErr := s.store.ConsumeRecoveryCode(r.Context(), u.ID, req.Code); !ok || rErr != nil {
+			s.limiter.fail(ip, now)
 			s.auditLogin(r, &u.ID, false, "bad 2fa code")
 			writeErr(w, http.StatusUnauthorized, "动态码错误")
 			return
 		}
 	}
+	s.limiter.success(ip)
 	s.auditLogin(r, &u.ID, true, "")
 	s.issueSession(w, r, u, domainName, req.DeviceID)
 }
 
 // handleAdminTwoFA 管理端 2FA:动态码校验通过后再校验是否具备管理端权限。
 func (s *Server) handleAdminTwoFA(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	now := time.Now()
+	// 防 TOTP 暴力枚举:与登录共用同一 IP 限流器(失败计数/锁定)
+	if !s.limiter.allow(ip, now) {
+		writeErr(w, http.StatusTooManyRequests, "验证尝试过于频繁,请稍后再试")
+		return
+	}
 	var req twoFARequest
 	if err := decodeJSON(r, &req); err != nil || req.PreToken == "" || req.Code == "" {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
@@ -277,11 +293,13 @@ func (s *Server) handleAdminTwoFA(w http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.VerifyTOTP(u.TotpSecret, req.Code) {
 		if ok, rErr := s.store.ConsumeRecoveryCode(r.Context(), u.ID, req.Code); !ok || rErr != nil {
+			s.limiter.fail(ip, now)
 			s.auditLogin(r, &u.ID, false, "bad 2fa code")
 			writeErr(w, http.StatusUnauthorized, "动态码错误")
 			return
 		}
 	}
+	s.limiter.success(ip)
 	perms := s.getPerms(r.Context(), u.ID)
 	if !adminAccessAllowed(perms) {
 		s.auditLogin(r, &u.ID, false, "no admin permission")
@@ -297,8 +315,9 @@ type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// handleRefresh 用刷新令牌换取新访问令牌。
-// 会话已登记:刷新前校验令牌哈希在库且未撤销(远程登出后旧令牌失效)。
+// handleRefresh 用刷新令牌换取新访问令牌与新的刷新令牌(轮换)。
+// 会话已登记:刷新前校验令牌哈希在库且未撤销(远程登出后旧令牌失效);
+// 刷新后旧刷新令牌立即失效,泄露的旧令牌无法重放。
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	var req refreshRequest
 	if err := decodeJSON(r, &req); err != nil || req.RefreshToken == "" {
@@ -310,13 +329,18 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "刷新令牌已失效,请重新登录")
 		return
 	}
-	token, err := s.issuer.Refresh(req.RefreshToken)
+	token, newRefresh, err := s.issuer.RefreshPair(req.RefreshToken)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "刷新令牌无效或已过期")
 		return
 	}
-	s.store.TouchSession(r.Context(), store.HashToken(req.RefreshToken))
-	writeJSON(w, http.StatusOK, map[string]string{"token": token})
+	// 轮换:会话登记替换为新哈希,旧令牌立即失效
+	rotated, rerr := s.store.RotateSessionToken(r.Context(), store.HashToken(req.RefreshToken), store.HashToken(newRefresh))
+	if rerr != nil || !rotated {
+		writeErr(w, http.StatusUnauthorized, "刷新令牌已失效,请重新登录")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token, "refresh_token": newRefresh})
 }
 
 // requireAuth 校验 Authorization: Bearer <token> 并注入载荷到上下文。

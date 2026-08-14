@@ -22,6 +22,8 @@ const (
 	captchaTTL    = 5 * time.Minute
 	captchaWidth  = 132
 	captchaHeight = 44
+	// maxCaptchaEntries 内存验证码条数上限,防恶意刷接口导致内存无限增长
+	maxCaptchaEntries = 10000
 )
 
 type captchaEntry struct {
@@ -65,10 +67,25 @@ func IssueCaptcha() (string, string) {
 	captchaMu.Lock()
 	defer captchaMu.Unlock()
 	now := time.Now()
-	// 顺带清理过期项
-	for k, v := range captchaStore {
-		if now.After(v.exp) {
-			delete(captchaStore, k)
+	// 顺带清理过期项(每 64 次触发一次全表扫描,平衡内存与 CPU)
+	if randIntn(64) == 0 {
+		for k, v := range captchaStore {
+			if now.After(v.exp) {
+				delete(captchaStore, k)
+			}
+		}
+	}
+	// 容量上限:达到上限时淘汰最早过期的一条,防脚本刷接口撑爆内存
+	if len(captchaStore) >= maxCaptchaEntries {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, v := range captchaStore {
+			if oldestKey == "" || v.exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, v.exp
+			}
+		}
+		if oldestKey != "" {
+			delete(captchaStore, oldestKey)
 		}
 	}
 	captchaStore[id] = captchaEntry{answer: string(answer), exp: now.Add(captchaTTL)}

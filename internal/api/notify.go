@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	htmlpkg "html"
 	"strings"
 
 	"github.com/mawtemail/mawtemail/internal/domain"
@@ -251,12 +252,13 @@ func (s *Server) resolveNotifyTemplate(ctx context.Context, event, language stri
 }
 
 // renderNotify 渲染通知模板(主题+HTML),替换 {{var}} 变量。
+// HTML 正文中的变量值一律 HTML 转义,防管理员模板被变量值注入脚本。
 func (s *Server) renderNotify(ctx context.Context, event, language string, vars map[string]string) (string, string) {
 	t := s.resolveNotifyTemplate(ctx, event, language)
 	subject, html := t.Subject, t.HTML
 	for k, v := range vars {
 		subject = strings.ReplaceAll(subject, "{{"+k+"}}", v)
-		html = strings.ReplaceAll(html, "{{"+k+"}}", v)
+		html = strings.ReplaceAll(html, "{{"+k+"}}", htmlpkg.EscapeString(v))
 	}
 	return subject, html
 }

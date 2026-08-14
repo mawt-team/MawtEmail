@@ -3,20 +3,28 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
 )
 
 // handleEvents 以 Server-Sent Events 向已认证用户推送实时事件(如新邮件)。
-// 前端用 EventSource 连接,收到 new_mail 后刷新收件箱。
+// 前端用 fetch 流式连接(Authorization 头)或旧 EventSource(query token)均可。
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if s.bus == nil {
 		writeErr(w, http.StatusNotFound, "实时通知未启用")
 		return
 	}
-	// EventSource 无法携带请求头,改用 query token 认证
-	token := r.URL.Query().Get("token")
+	// 优先 Authorization 头(fetch 流式,令牌不进 URL/日志);
+	// 兼容旧 EventSource 客户端(query token)
+	token := ""
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		token = strings.TrimPrefix(h, "Bearer ")
+	}
+	if token == "" {
+		token = r.URL.Query().Get("token")
+	}
 	claims, err := s.issuer.Verify(token)
 	if err != nil || !auth.IsAccessToken(claims) {
 		writeErr(w, http.StatusUnauthorized, "访问令牌无效")

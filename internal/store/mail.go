@@ -645,6 +645,12 @@ func (s *Store) SearchMails(ctx context.Context, userID int64, q string, filter 
 	}
 	where := strings.Join(conds, " AND ")
 
+	// 排序:有关键词时按全文相关度,纯筛选(q 为空)时仅按日期(避免引用不存在的 $2)
+	orderBy := `ORDER BY date DESC`
+	if q != "" {
+		orderBy = `ORDER BY ts_rank_cd(search_tsv, plainto_tsquery('simple', $2)) DESC, date DESC`
+	}
+
 	// 分页参数编号:追加条件之后的两个参数
 	limit := len(args) + 1
 	offset := len(args) + 2
@@ -662,7 +668,7 @@ func (s *Store) SearchMails(ctx context.Context, userID int64, q string, filter 
 		       		       receipt_requested, receipt_received, invite_uid, invite_organizer
 		FROM mail_messages
 		WHERE `+where+`
-		ORDER BY ts_rank_cd(search_tsv, plainto_tsquery('simple', $2)) DESC, date DESC
+		`+orderBy+`
 		LIMIT $`+strconv.Itoa(limit)+` OFFSET $`+strconv.Itoa(offset),
 		args...)
 	if err != nil {
@@ -911,8 +917,9 @@ func (s *Store) classificationWhere(ctx context.Context, category string) string
 			continue // body/header 暂不支持
 		}
 		for _, kw := range keywords {
-			// 转义 LIKE 通配符
+			// 转义 LIKE 通配符与单引号(防 SQL 注入与语法破坏)
 			escaped := strings.ReplaceAll(strings.ReplaceAll(kw, `%`, `\%`), `_`, `\_`)
+			escaped = strings.ReplaceAll(escaped, `'`, `''`)
 			parts = append(parts, `lower(`+col+`) LIKE '%`+escaped+`%' ESCAPE '\'`)
 		}
 	}

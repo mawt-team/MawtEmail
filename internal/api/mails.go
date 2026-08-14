@@ -793,15 +793,23 @@ func (s *Server) handleGetRawMail(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExportMbox(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
 	// 全量:跨文件夹(排除草稿),按日期正序导出
+	// ListMails 单页上限 100 条,用游标分页循环取全量,防静默丢件
 	folders := []string{"inbox", "sent", "trash", "spam", "archive"}
 	var all []store.MailMessage
 	for _, f := range folders {
-		items, _, err := s.store.ListMails(r.Context(), uid, f, 1, 100000, "", "", 0)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "查询邮件失败")
-			return
+		page := 1
+		for {
+			items, total, err := s.store.ListMails(r.Context(), uid, f, page, 100, "", "", 0)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "查询邮件失败")
+				return
+			}
+			all = append(all, items...)
+			if len(items) == 0 || int64(len(all)) >= total {
+				break
+			}
+			page++
 		}
-		all = append(all, items...)
 	}
 	u, domainName, err := s.store.GetUserByEmail(r.Context(), claimsFrom(r).Email)
 	if err != nil {

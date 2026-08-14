@@ -6,11 +6,84 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/store"
 )
+
+// loginCodeGuard 按邮箱限制登录验证码:发送冷却 60 秒;
+// 校验失败计数超限后锁定该邮箱(防分布式 IP 绕过登录限流器枚举验证码)。
+// 纯内存实现,适合单实例部署。
+type loginCodeGuard struct {
+	mu    sync.Mutex
+	sent  map[string]time.Time // 邮箱 → 上次发送时间
+	fails map[string]*codeFailState
+}
+
+// codeFailState 是单个邮箱的验证码校验失败状态。
+type codeFailState struct {
+	fails       int
+	lockedUntil time.Time
+}
+
+func newLoginCodeGuard() *loginCodeGuard {
+	return &loginCodeGuard{
+		sent:  make(map[string]time.Time),
+		fails: make(map[string]*codeFailState),
+	}
+}
+
+// cooldownOK 判断邮箱是否已过发送冷却期,通过时记录本次发送时间。
+func (g *loginCodeGuard) cooldownOK(email string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if last, ok := g.sent[email]; ok && now.Sub(last) < time.Minute {
+		return false
+	}
+	g.sent[email] = now
+	return true
+}
+
+// verifyBlocked 判断邮箱是否处于校验锁定中。
+func (g *loginCodeGuard) verifyBlocked(email string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.fails[email]
+	if st == nil {
+		return false
+	}
+	if now.Before(st.lockedUntil) {
+		return true
+	}
+	if !st.lockedUntil.IsZero() {
+		delete(g.fails, email) // 锁定期已过,重置
+	}
+	return false
+}
+
+// fail 记录一次验证码校验失败;连续 5 次失败锁定该邮箱 15 分钟。
+func (g *loginCodeGuard) fail(email string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.fails[email]
+	if st == nil {
+		st = &codeFailState{}
+		g.fails[email] = st
+	}
+	st.fails++
+	if st.fails >= 5 {
+		st.lockedUntil = now.Add(15 * time.Minute)
+	}
+}
+
+// clear 清除验证码校验成功邮箱的失败计数。
+func (g *loginCodeGuard) clear(email string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.fails, email)
+}
 
 // handleSendLoginCode 发送登录邮箱验证码(防枚举:账号不存在也返回成功)。
 // 与注册验证码共用 email_verify_codes 表,purpose = 'login' 区分。
@@ -28,6 +101,11 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.limiter.allow(s.clientIP(r), time.Now()) {
 		writeErr(w, http.StatusTooManyRequests, "请求过于频繁,请稍后再试")
+		return
+	}
+	// 邮箱级冷却:60 秒内不可重复发送,防验证码轰炸
+	if !s.loginCodeGuard.cooldownOK(strings.ToLower(strings.TrimSpace(req.Email)), time.Now()) {
+		writeErr(w, http.StatusTooManyRequests, "验证码发送过于频繁,请 1 分钟后再试")
 		return
 	}
 	// 人机验证:按「登录」开关约束(验证码登录同样需要)
@@ -107,13 +185,21 @@ func (s *Server) handleLoginCodeVerify(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "验证码错误或已过期")
 		return
 	}
+	// 邮箱级校验锁定:连续失败后锁定,防分布式 IP 枚举 6 位验证码
+	if s.loginCodeGuard.verifyBlocked(email, now) {
+		s.auditLogin(r, &u.ID, false, "login code locked")
+		writeErr(w, http.StatusUnauthorized, "验证码错误或已过期")
+		return
+	}
 	okc, err := s.store.ConsumeVerifyCode(r.Context(), email, strings.TrimSpace(req.Code), store.VerifyCodeLogin)
 	if err != nil || !okc {
+		s.loginCodeGuard.fail(email, now)
 		s.limiter.fail(ip, now)
 		s.auditLogin(r, &u.ID, false, "bad login code")
 		writeErr(w, http.StatusUnauthorized, "验证码错误或已过期")
 		return
 	}
+	s.loginCodeGuard.clear(email)
 	s.limiter.success(ip)
 	s.auditLogin(r, &u.ID, true, "")
 

@@ -158,6 +158,11 @@ const RichEditor = forwardRef<
     const url = linkUrl.trim();
     setLinkOpen(false);
     if (!url) return;
+    // 协议白名单:仅 http/https/mailto,防 javascript:/data: 链接自 XSS
+    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
+      toast(t("compose.link_invalid"));
+      return;
+    }
     const sel = window.getSelection();
     if (savedRange.current && sel) {
       sel.removeAllRanges();
@@ -889,6 +894,12 @@ export default function Compose({
   const [undo, setUndo] = useState<{ deadline: number; ids: number[] } | null>(null);
   const [undoLeft, setUndoLeft] = useState(0);
   const undoTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 组件卸载时清理撤销倒计时,防 interval 泄漏与已卸载组件 setState
+  useEffect(() => {
+    return () => {
+      if (undoTimer.current) clearInterval(undoTimer.current);
+    };
+  }, []);
   // 邮件群 @成员:收件人含群地址时可用;选中后在正文插入 @昵称,发送时经 mentions 传给后端
   const [mentions, setMentions] = useState<string[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -1129,9 +1140,9 @@ export default function Compose({
     }
   }
 
-  // 插入本地图片(转 data URL 内嵌正文)
+  // 插入本地图片(转 data URL 内嵌正文);SVG 可含脚本,禁止插入
   function insertImageFile(file: File) {
-    if (!file.type.startsWith("image/")) {
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
       toast(t("compose.insert_image_only"));
       return;
     }
@@ -1163,18 +1174,26 @@ export default function Compose({
   }
 
   async function send() {
+    // 防重复提交:进入即占用 busy(连点按钮/Ctrl+Enter 不会并发发出多封)
+    if (busy !== "") return;
+    setBusy("send");
     // 未回车的输入残片先提交为标签
     toRef.current?.commitDraft();
     ccRef.current?.commitDraft();
     bccRef.current?.commitDraft();
-    if (!validate()) return;
+    if (!validate()) {
+      setBusy("");
+      return;
+    }
     if (attachOver) {
       setError(t("compose.max_size").replace("{max}", formatSize(maxAttachBytes)));
+      setBusy("");
       return;
     }
     // 定时发送时间必须晚于当前时间
     if (sendAt && new Date(sendAt).getTime() <= Date.now()) {
       setError(t("compose.schedule_past"));
+      setBusy("");
       return;
     }
     // 邮件追踪仅对 HTML 邮件生效
@@ -1188,7 +1207,6 @@ export default function Compose({
     } catch {
       /* 同步失败不阻断发送 */
     }
-    setBusy("send");
     try {
       const form = new FormData();
       form.append("to", to.map((r) => r.email).join(","));

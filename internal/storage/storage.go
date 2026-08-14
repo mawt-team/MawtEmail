@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -72,6 +73,16 @@ func (s *Storage) ReadCloudFile(rel string) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(p)
+}
+
+// OpenCloudFile 打开云附件文件(校验路径防穿越),供流式下载
+// (避免大文件全量读入内存;调用方负责 Close)。
+func (s *Storage) OpenCloudFile(rel string) (*os.File, error) {
+	p, err := s.cloudPath(rel)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(p)
 }
 
 // DeleteCloudFile 删除云附件文件(不存在视为成功)。
@@ -278,10 +289,14 @@ func (s *Storage) MoveMessage(domain, local, fromRel, toFolder string) (string, 
 	return toFolder + "/" + name, nil
 }
 
-// uniqueName 生成 Maildir 消息文件名:<秒>.<M<序号>P<pid>.<主机名>
+// uniqueName 生成 Maildir 消息文件名:<秒>.<M<序号>P<pid>.<主机名>.R<随机>
+// 随机后缀为进程内原子递增计数,防同纳秒并发写入覆盖。
+var uniqueCounter uint64
+
 func uniqueName() string {
-	return fmt.Sprintf("%d.M%dP%d.%s",
-		time.Now().Unix(), time.Now().UnixNano()%1000000, os.Getpid(), hostname())
+	n := atomic.AddUint64(&uniqueCounter, 1)
+	return fmt.Sprintf("%d.M%dP%d.%s.R%d",
+		time.Now().Unix(), time.Now().UnixNano()%1000000, os.Getpid(), hostname(), n)
 }
 
 var cachedHostname string

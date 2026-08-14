@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, FileText, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
 import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Switch, Table, TableEmpty, Td, Textarea, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
@@ -98,6 +99,10 @@ function AgreementModal({
 // Agreements:服务协议管理(客户端「关于我们」页展示,公开 HTML 页渲染)
 export default function Agreements() {
   const { t } = useI18n();
+  // 写权限裁剪:仅 system.write 可见/可操作(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<Agreement[]>([]);
   const [modal, setModal] = useState<null | { editing: Agreement | null }>(null);
   const [deleting, setDeleting] = useState<Agreement | null>(null);
@@ -157,6 +162,7 @@ export default function Agreements() {
       load();
     } catch (e) {
       toast(e instanceof Error ? e.message : t("common.save_failed"));
+      load(); // 两次 PUT 非原子:失败后重载,恢复顺序一致性
     }
   }
 
@@ -166,9 +172,11 @@ export default function Agreements() {
         title={t("agreements.title")}
         desc={t("agreements.desc")}
         actions={
-          <Button size="sm" onClick={() => setModal({ editing: null })}>
-            <Plus className="size-3.5" /> {t("agreements.add")}
-          </Button>
+          canWrite && (
+            <Button size="sm" onClick={() => setModal({ editing: null })}>
+              <Plus className="size-3.5" /> {t("agreements.add")}
+            </Button>
+          )
         }
       />
 
@@ -184,41 +192,43 @@ export default function Agreements() {
               </Td>
               <Td className="font-mono text-ink-300">{a.sort_order}</Td>
               <Td>
-                <Switch checked={a.is_enabled} onChange={(v) => void toggle(a, v)} />
+                <Switch checked={a.is_enabled} disabled={!canWrite} onChange={(v) => void toggle(a, v)} />
               </Td>
               <Td>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => move(i, -1)}
-                    disabled={i === 0}
-                    title={t("agreements.up")}
-                    className="rounded p-1 text-ink-400 hover:text-ink-100 disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowUp className="size-3.5" />
-                  </button>
-                  <button
-                    onClick={() => move(i, 1)}
-                    disabled={i === list.length - 1}
-                    title={t("agreements.down")}
-                    className="rounded p-1 text-ink-400 hover:text-ink-100 disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowDown className="size-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setModal({ editing: a })}
-                    title={t("agreements.edit")}
-                    className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
-                  >
-                    <Pencil className="size-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setDeleting(a)}
-                    title={t("agreements.delete")}
-                    className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
+                {canWrite && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => move(i, -1)}
+                      disabled={i === 0}
+                      title={t("agreements.up")}
+                      className="rounded p-1 text-ink-400 hover:text-ink-100 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </button>
+                    <button
+                      onClick={() => move(i, 1)}
+                      disabled={i === list.length - 1}
+                      title={t("agreements.down")}
+                      className="rounded p-1 text-ink-400 hover:text-ink-100 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setModal({ editing: a })}
+                      title={t("agreements.edit")}
+                      className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
+                    >
+                      <Pencil className="size-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setDeleting(a)}
+                      title={t("agreements.delete")}
+                      className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                )}
               </Td>
             </Tr>
           ))}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
 import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Select, Switch, Table, TableEmpty, Td, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
@@ -107,6 +108,10 @@ function RuleModal({
 // ClassificationRules:邮件分类规则管理(订阅/广告/垃圾邮件匹配关键词)
 export default function ClassificationRules() {
   const { t } = useI18n();
+  // 写权限裁剪:仅 system.write 可见/可操作(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<ClassificationRule[]>([]);
   const [filter, setFilter] = useState("");
   const [modal, setModal] = useState<null | { editing: ClassificationRule | null }>(null);
@@ -160,13 +165,16 @@ export default function ClassificationRules() {
 
   return (
     <div className="space-y-5">
+      {/* 写权限裁剪:仅 system.write 可见/可操作(与后端校验一致) */}
       <PageHeader
         title={t("classification.title")}
         desc={t("classification.desc")}
         actions={
-          <Button size="sm" onClick={() => setModal({ editing: null })}>
-            <Plus className="size-3.5" /> {t("classification.add")}
-          </Button>
+          canWrite && (
+            <Button size="sm" onClick={() => setModal({ editing: null })}>
+              <Plus className="size-3.5" /> {t("classification.add")}
+            </Button>
+          )
         }
       />
 
@@ -197,25 +205,27 @@ export default function ClassificationRules() {
               <Td className="text-ink-300">{t(`classification.field_${r.match_field}`)}</Td>
               <Td className="font-mono text-ink-100">{r.keyword}</Td>
               <Td>
-                <Switch checked={r.is_enabled} onChange={(v) => void toggle(r, v)} />
+                <Switch checked={r.is_enabled} disabled={!canWrite} onChange={(v) => void toggle(r, v)} />
               </Td>
               <Td>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setModal({ editing: r })}
-                    title={t("classification.edit")}
-                    className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
-                  >
-                    <Pencil className="size-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setDeleting(r)}
-                    title={t("classification.delete")}
-                    className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
+                {canWrite && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setModal({ editing: r })}
+                      title={t("classification.edit")}
+                      className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
+                    >
+                      <Pencil className="size-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setDeleting(r)}
+                      title={t("classification.delete")}
+                      className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                )}
               </Td>
             </Tr>
           ))}

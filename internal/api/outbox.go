@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/mawtemail/mawtemail/internal/store"
 )
@@ -31,7 +32,9 @@ func (s *Server) handleCancelOutbox(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := currentUserID(r)
 	item, err := s.store.GetOutboxItemByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
+	// 归属校验:他人任务与不存在统一返回 404,防 ID 存在性枚举
+	if errors.Is(err, store.ErrNotFound) ||
+		(err == nil && !strings.EqualFold(item.FromAddress, emailFromClaims(r))) {
 		writeErr(w, http.StatusNotFound, "任务不存在")
 		return
 	}

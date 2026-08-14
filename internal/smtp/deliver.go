@@ -1,12 +1,14 @@
 package smtp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"strconv"
 	"strings"
@@ -24,6 +26,10 @@ import (
 
 // ErrLocalUserNotFound 表示收件人是本地域但不存在的用户。
 var ErrLocalUserNotFound = errors.New("本地收件人不存在")
+
+// maxDeliveryExpansion 是单封邮件投递链(别名/邮件组嵌套)的最大展开数,
+// 防超大嵌套组风暴。
+const maxDeliveryExpansion = 1000
 
 // ErrNotLocal 表示收件人不在本地域(队列回退外部 MX 投递)。
 var ErrNotLocal = errors.New("非本地域")
@@ -176,6 +182,9 @@ func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []b
 	if seen[key] {
 		return nil // 已在投递链中出现过(别名/邮件组环),跳过
 	}
+	if len(seen) >= maxDeliveryExpansion {
+		return fmt.Errorf("投递链展开超过上限 %d", maxDeliveryExpansion)
+	}
 	seen[key] = true
 
 	local, domainName, err := splitAddress(rcpt)
@@ -290,10 +299,16 @@ func (r *Router) isDNSBLSpam(ctx context.Context, clientIP net.IP) bool {
 // saveToInbox 投递到本地收件箱(或 Spam 文件夹)并写入索引,受容量配额约束。
 // folder 为 "inbox" 或 "spam";返回存储相对路径。
 func (r *Router) saveToInbox(ctx context.Context, domain string, u *domain.User, folder string, data []byte) (string, error) {
-	if u.QuotaBytes > 0 && u.UsedBytes+int64(len(data)) > u.QuotaBytes {
-		return "", fmt.Errorf("收件箱容量已满(配额 %d,已用 %d,需 %d)",
-			u.QuotaBytes, u.UsedBytes, len(data))
+	// 配额原子预扣(与 IMAP APPEND 共用同一检查,防并发投递 TOCTOU)
+	if err := r.store.TryReserveUsedBytes(ctx, u.ID, int64(len(data))); err != nil {
+		return "", fmt.Errorf("收件箱容量已满(配额 %d,需 %d 字节)", u.QuotaBytes, len(data))
 	}
+	reserved := true
+	defer func() {
+		if reserved {
+			_ = r.store.AdjustUsedBytes(ctx, 0, u.ID, -int64(len(data)))
+		}
+	}()
 	// 邮件封数上限(账户级优先,0=不限)
 	if u.MaxMails != nil && *u.MaxMails > 0 {
 		cnt, _ := r.store.CountMailsByUser(ctx, u.ID)
@@ -317,9 +332,7 @@ func (r *Router) saveToInbox(ctx context.Context, domain string, u *domain.User,
 	if err := r.indexMail(ctx, domain, u.LocalPart, folder, rel, data); err != nil {
 		r.logger.Warn("写入邮件索引失败", "to", u.LocalPart+"@"+domain, "error", err)
 	}
-	if err := r.store.AdjustUsedBytes(ctx, 0, u.ID, int64(len(data))); err != nil {
-		r.logger.Warn("更新配额用量失败", "to", u.LocalPart+"@"+domain, "error", err)
-	}
+	reserved = false // 预扣保留为最终用量,不再重复累加
 	r.logger.Info("本地投递成功",
 		"to", u.LocalPart+"@"+domain, "folder", folder, "name", name, "bytes", len(data))
 	if r.bus != nil {
@@ -363,6 +376,25 @@ func (r *Router) isWhitelisted(ctx context.Context, userID int64, from string) b
 		return false
 	}
 	return store.MatchWhitelist(list, from)
+}
+
+// markAutoForwarded 在邮件头部注入 Auto-Submitted: auto-forwarded 标记,
+// 使下游收件人的自动化(自动回复/自动转发)识别该邮件为自动邮件,
+// 终止 A→B→A 式的转发链循环。
+func markAutoForwarded(data []byte) []byte {
+	marker := []byte("Auto-Submitted: auto-forwarded\r\n")
+	for _, sep := range [][]byte{[]byte("\r\n\r\n"), []byte("\n\n")} {
+		if idx := bytes.Index(data, sep); idx >= 0 {
+			out := make([]byte, 0, len(data)+len(marker))
+			out = append(out, data[:idx]...)
+			out = append(out, marker...)
+			out = append(out, data[idx:]...)
+			return out
+		}
+	}
+	out := make([]byte, 0, len(data)+len(marker))
+	out = append(out, marker...)
+	return append(out, data...)
 }
 
 // BounceLocal 把退信(NDR)投递到本地用户收件箱;非本地地址直接忽略,
@@ -418,15 +450,15 @@ func (r *Router) applyAutomation(ctx context.Context, domainName string, u *doma
 			subject = "Re: " + meta.Subject
 		}
 		reply := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nAuto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n",
-			self, from, subject, prefs.AutoReplyBody)
+			self, from, mime.QEncoding.Encode("utf-8", subject), prefs.AutoReplyBody)
 		if _, err := r.queue.Enqueue(ctx, self, from, []byte(reply), nil); err != nil {
 			r.logger.Warn("自动回复入队失败", "to", from, "error", err)
 		}
 	}
 
-	// 自动转发
-	if prefs.ForwardEnabled && prefs.ForwardAddress != "" && prefs.ForwardAddress != self {
-		if _, err := r.queue.Enqueue(ctx, self, prefs.ForwardAddress, data, nil); err != nil {
+	// 自动转发(不转发自动邮件,并给转发邮件打标记头,终止转发链循环)
+	if prefs.ForwardEnabled && prefs.ForwardAddress != "" && prefs.ForwardAddress != self && !isAuto {
+		if _, err := r.queue.Enqueue(ctx, self, prefs.ForwardAddress, markAutoForwarded(data), nil); err != nil {
 			r.logger.Warn("自动转发入队失败", "to", prefs.ForwardAddress, "error", err)
 		}
 	}
@@ -453,13 +485,13 @@ func (r *Router) applyAutomation(ctx context.Context, domainName string, u *doma
 					subject = "Re: " + meta.Subject
 				}
 				reply := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nAuto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n",
-					self, from, subject, rule.Body)
+					self, from, mime.QEncoding.Encode("utf-8", subject), rule.Body)
 				if _, err := r.queue.Enqueue(ctx, self, from, []byte(reply), nil); err != nil {
 					r.logger.Warn("自动规则回复入队失败", "rule", rule.ID, "error", err)
 				}
 			case "forward":
-				if rule.Target != "" && rule.Target != self {
-					if _, err := r.queue.Enqueue(ctx, self, rule.Target, data, nil); err != nil {
+				if rule.Target != "" && rule.Target != self && !isAuto {
+					if _, err := r.queue.Enqueue(ctx, self, rule.Target, markAutoForwarded(data), nil); err != nil {
 						r.logger.Warn("自动规则转发入队失败", "rule", rule.ID, "error", err)
 					}
 				}
@@ -477,7 +509,7 @@ func (r *Router) applyAutomation(ctx context.Context, domainName string, u *doma
 		if err != nil {
 			return
 		}
-		ccAddr := ccFromMeta(data)
+		ccAddr := meta.CcAddresses // 用解析后的地址列表,不信任原始 Cc 头文本
 		for _, f := range filters {
 			if !f.Active {
 				continue
@@ -534,20 +566,6 @@ func (r *Router) applyAutomation(ctx context.Context, domainName string, u *doma
 			}
 		}
 	}
-}
-
-// ccFromMeta 从原始邮件头解析 Cc 地址(逗号拼接,小写)。
-func ccFromMeta(data []byte) string {
-	head := string(data)
-	if i := strings.Index(head, "\r\n\r\n"); i >= 0 {
-		head = head[:i]
-	}
-	for _, line := range strings.Split(head, "\r\n") {
-		if strings.HasPrefix(strings.ToLower(line), "cc:") {
-			return strings.ToLower(strings.TrimSpace(line[3:]))
-		}
-	}
-	return ""
 }
 
 // saveToSent 为本地发件人保存已发送副本并写入索引。

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Eye, RotateCcw, Save } from "lucide-react";
 import { api } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
 import { Button, Card, FieldRow, Input, Select, Textarea, toast, ConfirmModal, PageHeader } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
@@ -46,6 +47,10 @@ function fillVars(tpl: string, vars: Record<string, string>): string {
 // 含实时预览、保存模板、恢复官方模板。
 export default function NotifyTemplates() {
   const { t, lang } = useI18n();
+  // 写权限裁剪:仅 system.write 可见/可操作(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [events, setEvents] = useState<EventMeta[]>([]);
   const [event, setEvent] = useState("password_reset");
   const [language, setLanguage] = useState<"zh" | "en">("zh");
@@ -109,12 +114,16 @@ export default function NotifyTemplates() {
             <Button variant="outline" size="sm" onClick={() => setPreview(fillVars(html, sampleVars(language)))}>
               <Eye className="size-3.5" /> {t("tpl.preview")}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setConfirmRestore(true)}>
-              <RotateCcw className="size-3.5" /> {t("tpl.restore")}
-            </Button>
-            <Button size="sm" onClick={save}>
-              <Save className="size-3.5" /> {t("tpl.save")}
-            </Button>
+            {canWrite && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => setConfirmRestore(true)}>
+                  <RotateCcw className="size-3.5" /> {t("tpl.restore")}
+                </Button>
+                <Button size="sm" onClick={save}>
+                  <Save className="size-3.5" /> {t("tpl.save")}
+                </Button>
+              </>
+            )}
           </>
         }
       />

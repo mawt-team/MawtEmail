@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -85,6 +86,13 @@ func main() {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		slog.Error("加载配置失败", "error", err)
+		os.Exit(1)
+	}
+
+	// 安全红线:JWT 密钥缺失或过短时拒绝启动,防止空密钥导致任意令牌伪造
+	// (同时该密钥派生外部账号密码的加密密钥,过弱即全部凭据可被解密)。
+	if len(cfg.Auth.JWTSecret) < 32 {
+		slog.Error("JWT_SECRET 未配置或长度不足 32 字节,拒绝启动;请设置强随机密钥")
 		os.Exit(1)
 	}
 
@@ -895,6 +903,13 @@ func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage,
 	}
 }
 
+// validReportAddr 校验 DMARC rua 报告地址为合法邮箱(无控制字符/空白)。
+var reportAddrRe = regexp.MustCompile(`^[^@\s<>\"]+@[^@\s<>\"]+$`)
+
+func validReportAddr(addr string) bool {
+	return reportAddrRe.MatchString(addr) && !strings.ContainsAny(addr, "\r\n")
+}
+
 // dmarcReportLoop 每日生成并发送 DMARC 出站聚合报告(RFC 7489 rua)。
 // 启动 30 秒后先执行一次(清理积压),此后每 24 小时一次。
 func dmarcReportLoop(ctx context.Context, st *store.Store, q *queue.Queue, hostname string, logger *slog.Logger) {
@@ -956,14 +971,25 @@ func runDMARCReports(ctx context.Context, st *store.Store, q *queue.Queue, hostn
 		reportID := fmt.Sprintf("%s-%d", hostname, now.Unix())
 		xmlData := dmarc.BuildAggregateXML(hostname, "postmaster@"+hostname, reportID, dom, rec,
 			authEvents, minT.Unix(), maxT.Unix())
-		mail := buildReportMail(hostname, dom, rec.Rua, minT, maxT, xmlData)
+		// rua 来自外部 DNS 记录(任意域名所有者可控),解析时必须校验:
+		// 仅接受合法邮箱地址,拒绝 CR/LF 与畸形值(防邮件头注入与借用服务器发信)
 		ruaAddrs := strings.Split(rec.Rua, ",")
-		ok := true
+		cleanAddrs := make([]string, 0, len(ruaAddrs))
 		for _, addr := range ruaAddrs {
 			addr = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(addr), "mailto:"))
-			if addr == "" {
+			if addr == "" || strings.ContainsAny(addr, "\r\n") || !validReportAddr(addr) {
 				continue
 			}
+			cleanAddrs = append(cleanAddrs, addr)
+		}
+		if len(cleanAddrs) == 0 {
+			// 无合法 rua 地址:直接标记,避免反复重查
+			_ = st.MarkDMARCEventsReported(ctx, ids)
+			continue
+		}
+		mail := buildReportMail(hostname, dom, strings.Join(cleanAddrs, ","), minT, maxT, xmlData)
+		ok := true
+		for _, addr := range cleanAddrs {
 			if _, err := q.Enqueue(ctx, "postmaster@"+hostname, addr, mail, nil); err != nil {
 				logger.Warn("DMARC 聚合报告入队失败", "domain", dom, "rua", addr, "error", err)
 				ok = false
@@ -984,6 +1010,7 @@ func runDMARCReports(ctx context.Context, st *store.Store, q *queue.Queue, hostn
 }
 
 // buildReportMail 构造带 gzip XML 附件的报告邮件(RFC 5322 + MIME multipart)。
+// rua 已由调用方校验为合法地址列表。
 func buildReportMail(hostname, domain, rua string, from, to time.Time, xmlData []byte) []byte {
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)

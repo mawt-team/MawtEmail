@@ -212,6 +212,7 @@ export const zhCN: Record<string, string> = {
   "domains.primary": "主",
   "domains.delete": "删除域",
   "domains.delete_confirm": "删除该域将同时移除其下全部用户、别名与邮件组,确认删除?",
+  "domains.delete_confirm_type": "请输入域名 {name} 以确认删除:",
   "users.title": "用户",
   "users.name": "用户名",
   "users.type": "用户类型",

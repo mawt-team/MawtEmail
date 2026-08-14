@@ -19,23 +19,33 @@ import ClassificationRules from "@/pages/ClassificationRules";
 import { ToastHost } from "@/components/ui";
 import { EmptyState } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
-import { api } from "@/api/client";
+import { api, refreshSession } from "@/api/client";
 import { useI18n } from "@/i18n";
 
 // 登录态恢复/刷新后拉取 RBAC 权限集(导航裁剪与路由守卫用)。
 // 每次会话(页面刷新)都重新拉取,避免 localStorage 持久化的旧权限残留:
 // 管理员在服务端调整角色后,刷新页面即可同步生效。
 function useLoadPermissions() {
-  const { token, setPermissions } = useAuthStore();
+  const { token, refreshToken, setPermissions } = useAuthStore();
   useEffect(() => {
-    if (!token) return;
-    api
-      .get<{ permissions: string[]; domains: number[] }>("/admin/me/permissions")
-      .then((p) => setPermissions(p.permissions ?? [], p.domains ?? []))
-      .catch(() => {
-        /* 权限获取失败不阻塞页面,接口层仍会 403 */
-      });
-  }, [token, setPermissions]);
+    const loadPerms = () => {
+      api
+        .get<{ permissions: string[]; domains: number[] }>("/admin/me/permissions")
+        .then((p) => setPermissions(p.permissions ?? [], p.domains ?? []))
+        .catch(() => {
+          /* 权限获取失败不阻塞页面,接口层仍会 403 */
+        });
+    };
+    if (token) {
+      loadPerms();
+      return;
+    }
+    // 访问令牌只存内存:刷新页面后先恢复会话,成功再拉权限
+    if (!refreshToken) return;
+    refreshSession().then((ok) => {
+      if (ok) loadPerms();
+    });
+  }, [token, refreshToken, setPermissions]);
 }
 
 // RequirePerm:按 RBAC 权限码守卫路由;is_admin 兼容回退视为全权限
@@ -70,7 +80,7 @@ export default function App() {
         <Route
           path="/"
           element={
-            <RequirePerm any={["domains.read", "users.read", "outbox.read", "dmarc.read"]}>
+            <RequirePerm any={["domains.read", "users.read", "outbox.read", "dmarc.read", "system.read"]}>
               <AdminShell />
             </RequirePerm>
           }

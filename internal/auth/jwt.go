@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -50,7 +49,11 @@ func (i *Issuer) Sign(c Claims) (string, error) {
 	// 每次签发携带随机 jti:同一用户同时段多次登录生成不同刷新令牌,
 	// 避免会话登记唯一键冲突,并支持按会话撤销。
 	if c.JTI == "" {
-		c.JTI = randomJTI()
+		jti, err := randomJTI()
+		if err != nil {
+			return "", err
+		}
+		c.JTI = jti
 	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	payload, err := json.Marshal(c)
@@ -62,13 +65,14 @@ func (i *Issuer) Sign(c Claims) (string, error) {
 	return seg + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// randomJTI 生成 16 字节随机令牌 ID(hex)。
-func randomJTI() string {
+// randomJTI 生成 16 字节随机令牌 ID(hex);失败时返回错误,由调用方终止签发
+// (不降级为可预测的时间戳,防 JTI 被猜测)。
+func randomJTI() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano()) // 降级:纳秒时间戳
+		return "", err
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }
 
 // IssuePair 签发访问令牌 + 刷新令牌。
@@ -113,16 +117,23 @@ func (i *Issuer) Verify(token string) (*Claims, error) {
 	return &c, nil
 }
 
-// Refresh 用刷新令牌换取新的访问令牌(刷新令牌本身不可续期,到期需重新登录)。
-func (i *Issuer) Refresh(refresh string) (string, error) {
+// RefreshPair 用刷新令牌换取新的访问令牌 + 新的刷新令牌(轮换):
+// 每次刷新都签发新 refresh,旧令牌立即失效(配合会话表哈希替换),
+// 泄露的旧令牌无法长期重放。
+func (i *Issuer) RefreshPair(refresh string) (access, newRefresh string, err error) {
 	c, err := i.Verify(refresh)
 	if err != nil {
-		return "", ErrInvalidToken
+		return "", "", ErrInvalidToken
 	}
 	if c.TokenType != "refresh" {
-		return "", ErrInvalidToken
+		return "", "", ErrInvalidToken
 	}
-	return i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "access"})
+	access, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "access"})
+	if err != nil {
+		return "", "", err
+	}
+	newRefresh, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, TokenType: "refresh"})
+	return access, newRefresh, err
 }
 
 func (i *Issuer) sign(data string) []byte {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Megaphone, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
+import { useAuthStore } from "@/store/auth";
 import { Badge, Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Select, Switch, Table, TableEmpty, Td, Textarea, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
@@ -267,6 +268,10 @@ function AnnouncementModal({
 // Announcements:通知公告管理(客户端铃铛未读公告来源)
 export default function Announcements() {
   const { t } = useI18n();
+  // 写权限裁剪:仅 system.write 可见/可操作(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<Announcement[]>([]);
   const [modal, setModal] = useState<null | { editing: Announcement | null }>(null);
   const [deleting, setDeleting] = useState<Announcement | null>(null);
@@ -331,13 +336,16 @@ export default function Announcements() {
 
   return (
     <div className="space-y-5">
+      {/* 写操作仅 system.write 权限可见(审计型账号只读) */}
       <PageHeader
         title={t("ann.title")}
         desc={t("ann.desc")}
         actions={
-          <Button size="sm" onClick={() => setModal({ editing: null })}>
-            <Plus className="size-3.5" /> {t("ann.add")}
-          </Button>
+          canWrite && (
+            <Button size="sm" onClick={() => setModal({ editing: null })}>
+              <Plus className="size-3.5" /> {t("ann.add")}
+            </Button>
+          )
         }
       />
 
@@ -358,25 +366,27 @@ export default function Announcements() {
                   {a.scope === "all" ? t("ann.scope_all") : `${(a.target_users ?? []).length}${t("ann.people")}`}
                 </Td>
                 <Td className="text-xs text-ink-400">{validityText(a)}</Td>
-                <Td><Switch checked={a.is_pinned} onChange={(v) => void toggle(a, "is_pinned", v)} /></Td>
-                <Td><Switch checked={a.is_enabled} onChange={(v) => void toggle(a, "is_enabled", v)} /></Td>
+                <Td><Switch checked={a.is_pinned} disabled={!canWrite} onChange={(v) => void toggle(a, "is_pinned", v)} /></Td>
+                <Td><Switch checked={a.is_enabled} disabled={!canWrite} onChange={(v) => void toggle(a, "is_enabled", v)} /></Td>
                 <Td>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => setModal({ editing: a })}
-                      title={t("ann.edit")}
-                      className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
-                    >
-                      <Pencil className="size-3.5" />
-                    </button>
-                    <button
-                      onClick={() => setDeleting(a)}
-                      title={t("ann.delete")}
-                      className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
+                  {canWrite && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setModal({ editing: a })}
+                        title={t("ann.edit")}
+                        className="rounded p-1 text-ink-400 hover:text-accent-400 cursor-pointer"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setDeleting(a)}
+                        title={t("ann.delete")}
+                        className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </Td>
               </Tr>
             );

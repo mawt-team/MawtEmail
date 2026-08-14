@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/store"
@@ -33,6 +34,15 @@ var errBadTime = &badTimeError{}
 type badTimeError struct{}
 
 func (*badTimeError) Error() string { return "无效的时间格式" }
+
+// sanitizeCalendarField 清洗日历文本字段:剥离 CR/LF(防 ICS 注入)并限制长度。
+func sanitizeCalendarField(v string, maxLen int) string {
+	v = strings.ReplaceAll(strings.ReplaceAll(v, "\r", " "), "\n", " ")
+	if len(v) > maxLen {
+		v = v[:maxLen]
+	}
+	return v
+}
 
 // handleListCalendarEvents 返回时间区间内的日历事件(?from=&to=)。
 func (s *Server) handleListCalendarEvents(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +81,8 @@ func (s *Server) handleCreateCalendarEvent(w http.ResponseWriter, r *http.Reques
 	}
 	e, err := s.store.CreateCalendarEvent(r.Context(), currentUserID(r), &store.CalendarEvent{
 		UserID:        currentUserID(r),
-		Title:         req.Title,
-		Description:   req.Description,
+		Title:         sanitizeCalendarField(req.Title, 200),
+		Description:   sanitizeCalendarField(req.Description, 2000),
 		StartAt:       start,
 		EndAt:         end,
 		AllDay:        req.AllDay,
@@ -108,8 +118,8 @@ func (s *Server) handleUpdateCalendarEvent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	e, err := s.store.UpdateCalendarEvent(r.Context(), currentUserID(r), currentUserID(r), id, &store.CalendarEvent{
-		Title:         req.Title,
-		Description:   req.Description,
+		Title:         sanitizeCalendarField(req.Title, 200),
+		Description:   sanitizeCalendarField(req.Description, 2000),
 		StartAt:       start,
 		EndAt:         end,
 		AllDay:        req.AllDay,

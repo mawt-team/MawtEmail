@@ -197,6 +197,54 @@ func (l *loginLimiter) cleanup(olderThan time.Duration, now time.Time) {
 	}
 }
 
+// sendLimiter 按用户限制发信频率(防被攻破账号成为垃圾邮件出口),每分钟上限 120 封。
+// 纯内存实现,适合单实例部署。
+type sendLimiter struct {
+	mu     sync.Mutex
+	byUser map[int64]*sendState
+}
+
+// sendState 是单个用户的当前分钟窗口计数。
+type sendState struct {
+	windowStart time.Time
+	count       int
+}
+
+func newSendLimiter() *sendLimiter {
+	return &sendLimiter{byUser: make(map[int64]*sendState)}
+}
+
+// allow 判断该用户在当前分钟窗口内是否允许继续发信(放行时计数+1)。
+func (l *sendLimiter) allow(userID int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.byUser[userID]
+	if st == nil {
+		st = &sendState{windowStart: now}
+		l.byUser[userID] = st
+	}
+	if now.Sub(st.windowStart) >= time.Minute {
+		st.windowStart = now
+		st.count = 0
+	}
+	if st.count >= 120 {
+		return false
+	}
+	st.count++
+	return true
+}
+
+// cleanup 清理超过 idle 未活跃的条目,防内存增长。
+func (l *sendLimiter) cleanup(idle time.Duration, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for uid, st := range l.byUser {
+		if now.Sub(st.windowStart) > idle {
+			delete(l.byUser, uid)
+		}
+	}
+}
+
 // pixelLimiter 是追踪像素端点的按 IP 简单限流(防脚本反复请求刷数据库)。
 // 邮件客户端/浏览器加载像素属低频操作,每分钟每 IP 上限 300 次足够正常场景。
 type pixelLimiter struct {

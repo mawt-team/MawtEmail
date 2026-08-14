@@ -23,28 +23,53 @@ async function rawRequest(path: string, init: RequestInit): Promise<Response> {
   return fetch(`/api/v1${path}`, { ...init, headers });
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let res = await rawRequest(path, init);
-  if (res.status === 401 && !path.startsWith("/auth/")) {
-    // 尝试刷新令牌
-    const { refreshToken } = useAuthStore.getState();
-    if (refreshToken) {
+// 刷新令牌的单飞 Promise:并发 401 只触发一次刷新,其余请求等待同一结果后重试。
+// 后端已启用刷新令牌轮换,成功后必须保存新 refresh_token,否则旧令牌立即失效。
+let refreshPromise: Promise<boolean> | null = null;
+
+export async function refreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
       try {
+        const { refreshToken } = useAuthStore.getState();
+        if (!refreshToken) return false;
         const r = await fetch("/api/v1/auth/refresh", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken }),
         });
         if (r.ok) {
-          const data = (await r.json()) as { token: string };
-          useAuthStore.getState().setToken(data.token);
-          res = await rawRequest(path, init);
-        } else {
-          useAuthStore.getState().clear();
+          const data = (await r.json()) as {
+            token: string;
+            refresh_token?: string;
+          };
+          if (data.refresh_token) {
+            // 轮换:同时更新访问令牌与刷新令牌
+            useAuthStore.getState().setTokens(data.token, data.refresh_token);
+          } else {
+            useAuthStore.getState().setToken(data.token);
+          }
+          return true;
         }
+        useAuthStore.getState().clear();
+        return false;
       } catch {
         useAuthStore.getState().clear();
+        return false;
+      } finally {
+        refreshPromise = null;
       }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  let res = await rawRequest(path, init);
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    // 尝试刷新令牌(单飞:并发 401 共享同一次刷新)
+    if (await refreshSession()) {
+      res = await rawRequest(path, init);
     }
   }
   return res;

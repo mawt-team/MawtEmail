@@ -14,6 +14,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
 	"github.com/mawtemail/mawtemail/internal/metrics"
@@ -91,8 +92,12 @@ func readLineLimit(r *bufio.Reader) (string, error) {
 	}
 }
 
+// readIdle 是连接空闲超时(读等待),超时断开,防挂起连接耗尽 FD/goroutine。
+const readIdle = 10 * time.Minute
+
 func (s *Server) serve(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(readIdle))
 	r := bufio.NewReader(conn)
 	w := bufio.NewWriter(conn)
 	reply := func(line string) {
@@ -110,6 +115,8 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 	authed := false
 
 	for {
+		// 每收到命令刷新读超时
+		_ = conn.SetDeadline(time.Now().Add(readIdle))
 		line, err := readLineLimit(r)
 		if err != nil {
 			return

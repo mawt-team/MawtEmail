@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/store"
@@ -64,6 +65,11 @@ func (s *Server) handleCreateAutoRule(w http.ResponseWriter, r *http.Request) {
 		enabled = *req.Enabled
 	}
 	start, end := parseRuleTimes(req)
+	// 规则主题防邮件头注入:剥离 CR/LF 并限制长度
+	req.Subject = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(req.Subject, "\r", ""), "\n", ""))
+	if len(req.Subject) > 200 {
+		req.Subject = req.Subject[:200]
+	}
 	rule, err := s.store.CreateAutoRule(r.Context(), currentUserID(r), currentUserID(r), &store.AutoRule{
 		UserID: currentUserID(r), Kind: req.Kind, Enabled: enabled, Target: req.Target,
 		Subject: req.Subject, Body: req.Body, StartAt: start, EndAt: end,
@@ -112,6 +118,11 @@ func (s *Server) handleUpdateAutoRule(w http.ResponseWriter, r *http.Request) {
 	body := req.Body
 	if body == "" {
 		body = existing.Body
+	}
+	// 规则主题防邮件头注入:剥离 CR/LF 并限制长度
+	subject = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", ""))
+	if len(subject) > 200 {
+		subject = subject[:200]
 	}
 	start, end := parseRuleTimes(req)
 	if start == nil {

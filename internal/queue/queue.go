@@ -247,7 +247,12 @@ func (q *Queue) buildBounce(id int64, from, rcpt string, maxAttempts int, cause 
 
 // sendOne 通过 MX 记录连接目标服务器投递一封邮件。
 // 按 MTA-STS(RFC 8461)策略强制 STARTTLS,并按 DANE TLSA(RFC 6698)校验证书。
+// 每封邮件的投递会话有独立超时(连接/写数据/等待响应),防止挂死 MX 阻塞整个队列。
+const deliveryTimeout = 3 * time.Minute
+
 func (q *Queue) sendOne(ctx context.Context, from, rcpt string, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	defer cancel()
 	domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
 
 	hosts, err := mxHosts(ctx, domain)
@@ -264,8 +269,17 @@ func (q *Queue) sendOne(ctx context.Context, from, rcpt string, data []byte) err
 			return ctx.Err()
 		}
 		addr := net.JoinHostPort(h, "25")
-		c, err := smtp.Dial(addr)
+		dialer := &net.Dialer{Timeout: 30 * time.Second}
+		raw, err := dialer.DialContext(ctx, "tcp", addr)
 		if err != nil {
+			lastErr = fmt.Errorf("连接 %s: %w", addr, err)
+			continue
+		}
+		// 会话级 deadline:覆盖 Hello/Mail/Rcpt/Data/Write/Close 全部 IO
+		_ = raw.SetDeadline(time.Now().Add(deliveryTimeout))
+		c, err := smtp.NewClient(raw, h)
+		if err != nil {
+			_ = raw.Close()
 			lastErr = fmt.Errorf("连接 %s: %w", addr, err)
 			continue
 		}

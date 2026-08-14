@@ -282,6 +282,12 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	if !s.requireDomainAccess(w, r, auth.PermUsersWrite, req.DomainID) {
 		return
 	}
+	// 提权防护:授予 is_admin(触发全局 super_admin 绑定)必须要求全局 users.write,
+	// 域级权限(domain_admin)只能创建普通用户,防止垂直提权。
+	if req.IsAdmin && !permsFrom(r).Global(auth.PermUsersWrite) {
+		writeErr(w, http.StatusForbidden, "无权授予管理员角色")
+		return
+	}
 	if err := domain.ValidateLocalPart(req.LocalPart); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

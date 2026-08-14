@@ -379,6 +379,23 @@ func (s *Store) AdjustUsedBytes(ctx context.Context, actor, id, delta int64) err
 	return err
 }
 
+// TryReserveUsedBytes 原子预扣配额:仅当剩余配额足够时增加 used_bytes,
+// 避免多封邮件并发投递同时通过快照检查(TOCTOU)。
+// 返回 ErrQuotaExceeded 表示超出配额,其他错误为数据库错误。
+func (s *Store) TryReserveUsedBytes(ctx context.Context, id, delta int64) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE users SET used_bytes = used_bytes + $2, updated_by = $3, updated_at = now()
+		 WHERE id = $1 AND NOT is_deleted AND (quota_bytes = 0 OR used_bytes + $2 <= quota_bytes)`,
+		id, delta, 0)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrQuotaExceeded
+	}
+	return nil
+}
+
 // GetQuota 返回用户配额用量(字节)。
 func (s *Store) GetQuota(ctx context.Context, userID int64) (used, quota int64, err error) {
 	err = s.pool.QueryRow(ctx,

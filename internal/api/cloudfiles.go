@@ -230,11 +230,12 @@ func (s *Server) handleDownloadCloudFile(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusGone, "链接已过期")
 		return
 	}
-	data, err := s.storage.ReadCloudFile(cf.StorageRel)
+	f, err := s.storage.OpenCloudFile(cf.StorageRel)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "文件不存在")
 		return
 	}
+	defer f.Close()
 	_ = s.store.IncrementCloudDownload(r.Context(), cf.ID)
 
 	enc := strings.ReplaceAll(url.PathEscape(cf.Filename), "+", "%20")
@@ -242,7 +243,8 @@ func (s *Server) handleDownloadCloudFile(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+enc)
 	// ServeContent 负责 Accept-Ranges / Range / If-Range 处理,支持断点续传与多线程下载
 	// (对标网易付费项「附件极速下载」,本项目默认开启)。
-	http.ServeContent(w, r, cf.Filename, cf.CreatedAt, bytes.NewReader(data))
+	// 直接流式发送文件句柄,大文件不再全量读入内存。
+	http.ServeContent(w, r, cf.Filename, cf.CreatedAt, f)
 }
 
 // handleUpdateCloudFile 更新云文件(重命名 / 长期保留开关)。

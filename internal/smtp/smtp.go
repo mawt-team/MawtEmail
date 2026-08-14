@@ -15,6 +15,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/metrics"
@@ -25,6 +26,68 @@ const MaxMessageSize = 25 << 20
 
 // maxLine 限制单行命令长度(含 AUTH 凭据),防恶意超长行耗尽内存。
 const maxLine = 64 * 1024
+
+// maxConns 是单监听器的最大并发连接数,超出即拒绝新连接(防 FD/goroutine 耗尽)。
+const maxConns = 256
+
+// maxRcpts 是单封邮件最大收件人数,防超大信封放大内存/DB 压力。
+const maxRcpts = 1000
+
+// authGuard 按 IP 限制 AUTH 尝试:连续失败锁定,防 SMTP 端口暴力破解。
+// 纯内存实现,适合单实例部署。
+type authGuard struct {
+	mu    sync.Mutex
+	fails map[string]*authFailState
+}
+
+// authFailState 是单个 IP 的认证失败状态。
+type authFailState struct {
+	fails       int
+	lockedUntil time.Time
+}
+
+func newAuthGuard() *authGuard {
+	return &authGuard{fails: make(map[string]*authFailState)}
+}
+
+// blocked 判断 IP 是否处于认证锁定中。
+func (g *authGuard) blocked(ip string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.fails[ip]
+	if st == nil {
+		return false
+	}
+	if now.Before(st.lockedUntil) {
+		return true
+	}
+	if !st.lockedUntil.IsZero() {
+		delete(g.fails, ip) // 锁定期已过,重置
+	}
+	return false
+}
+
+// fail 记录一次认证失败;连续失败达到阈值后锁定 IP。
+func (g *authGuard) fail(ip string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.fails[ip]
+	if st == nil {
+		st = &authFailState{}
+		g.fails[ip] = st
+	}
+	st.fails++
+	if st.fails >= 5 {
+		st.lockedUntil = now.Add(15 * time.Minute)
+	}
+}
+
+// clear 清除认证成功 IP 的失败计数。
+func (g *authGuard) clear(ip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.fails, ip)
+}
 
 // Message 是一封由 SMTP 会话收到的邮件。
 type Message struct {
@@ -65,21 +128,24 @@ type GreylistChecker func(ctx context.Context, clientIP net.IP, from, rcpt strin
 
 // Server 是 SMTP 服务。
 type Server struct {
-	Addr              string
-	Hostname          string
-	Logger            *slog.Logger
-	Auth              Authenticator
-	Deliver           Deliverer
-	TLSCert           *tls.Certificate // 非空时启用 STARTTLS
-	TLSConfig         *tls.Config      // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
-	ImplicitTLS       bool             // 为 true 时连接建立后直接进行 TLS 握手(465 SMTPS)
-	RequireAuth       bool             // 为 true 时 RCPT 前必须认证(MX 收信可关闭)
-	CheckSPF          SPFChecker       // 非空时,未认证会话的邮件附加 Received-SPF 头
-	CheckDMARC        DMARCChecker       // 非空时,未认证会话的邮件附加 Authentication-Results 头
-	CheckDMARCPolicy  DMARCPolicyChecker // 非空时,DMARC reject 策略以 550 拒收
-	CheckGreylist     GreylistChecker    // 非空时,未认证会话的 RCPT 做灰名单判定
+	Addr                string
+	Hostname            string
+	Logger              *slog.Logger
+	Auth                Authenticator
+	Deliver             Deliverer
+	TLSCert             *tls.Certificate                                      // 非空时启用 STARTTLS
+	TLSConfig           *tls.Config                                           // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
+	ImplicitTLS         bool                                                  // 为 true 时连接建立后直接进行 TLS 握手(465 SMTPS)
+	RequireAuth         bool                                                  // 为 true 时 RCPT 前必须认证(MX 收信可关闭)
+	CheckSPF            SPFChecker                                            // 非空时,未认证会话的邮件附加 Received-SPF 头
+	CheckDMARC          DMARCChecker                                          // 非空时,未认证会话的邮件附加 Authentication-Results 头
+	CheckDMARCPolicy    DMARCPolicyChecker                                    // 非空时,DMARC reject 策略以 550 拒收
+	CheckGreylist       GreylistChecker                                       // 非空时,未认证会话的 RCPT 做灰名单判定
 	CheckEnvelopeSender func(ctx context.Context, username, from string) bool // 非空时,认证会话的 MAIL FROM 校验发件人归属(返回 false 以 553 拒绝)
-	Metrics           *metrics.Registry // 非空时记录收发量指标
+	Metrics             *metrics.Registry                                     // 非空时记录收发量指标
+
+	authGuard *authGuard    // AUTH 防爆破(按 IP 失败锁定),ListenAndServe 时初始化
+	connSem   chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
 }
 
 // ListenAndServe 监听并服务 SMTP 连接,直到 ctx 取消。
@@ -90,6 +156,12 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 	s.Logger.Info("SMTP 服务启动", "addr", s.Addr)
 	defer ln.Close()
+	if s.authGuard == nil {
+		s.authGuard = newAuthGuard()
+	}
+	if s.connSem == nil {
+		s.connSem = make(chan struct{}, maxConns)
+	}
 
 	go func() {
 		<-ctx.Done()
@@ -105,7 +177,18 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 			s.Logger.Warn("SMTP 接受连接失败", "error", err)
 			continue
 		}
-		go s.handleConn(conn)
+		// 并发连接数限制:达到上限直接关闭新连接,防 FD/goroutine 耗尽
+		select {
+		case s.connSem <- struct{}{}:
+		default:
+			s.Logger.Warn("SMTP 连接数达上限,拒绝新连接", "remote", conn.RemoteAddr().String())
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() { <-s.connSem }()
+			s.handleConn(c)
+		}(conn)
 	}
 }
 
@@ -359,6 +442,16 @@ func (s *session) handleAuth(arg string) error {
 		s.reply(503, "Already authenticated")
 		return nil
 	}
+	// 按 IP 防爆破:锁定中直接拒绝(统一 535 响应,不暴露锁定状态)
+	ip := ""
+	if s.remoteIP != nil {
+		ip = s.remoteIP.String()
+	}
+	if s.server.authGuard != nil && s.server.authGuard.blocked(ip, time.Now()) {
+		s.logger.Warn("SMTP AUTH 已被锁定,拒绝", "remote", s.conn.RemoteAddr().String())
+		s.reply(535, "Authentication credentials invalid")
+		return nil
+	}
 
 	method, rest := splitCommand(arg)
 	var username, password string
@@ -422,9 +515,15 @@ func (s *session) handleAuth(arg string) error {
 	defer cancel()
 	ok, err := s.server.Auth(ctx, username, password)
 	if err != nil || !ok {
+		if s.server.authGuard != nil {
+			s.server.authGuard.fail(ip, time.Now())
+		}
 		s.logger.Warn("SMTP 认证失败", "user", username, "remote", s.conn.RemoteAddr().String())
 		s.reply(535, "Authentication credentials invalid")
 		return nil
+	}
+	if s.server.authGuard != nil {
+		s.server.authGuard.clear(ip)
 	}
 
 	s.authenticated = true
@@ -480,6 +579,11 @@ func (s *session) handleRcpt(arg string) error {
 		return nil
 	}
 	_ = params // DSN 参数(RET/NOTIFY/ORCPT)宽容接受,不生效(见 parseMailParams 注释)
+	// 收件人数上限:防超大信封放大内存/DB 压力
+	if len(s.rcpts) >= maxRcpts {
+		s.reply(552, "Too many recipients")
+		return nil
+	}
 	// 灰名单:未认证会话 + 首个 RCPT 判定,命中则 450 临时拒绝(发件方会重试)
 	if s.server.CheckGreylist != nil && !s.authenticated && !s.greylisted {
 		if !s.server.CheckGreylist(context.Background(), s.remoteIP, s.from, addr) {

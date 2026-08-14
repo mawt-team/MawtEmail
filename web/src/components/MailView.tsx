@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Mail as MailIcon, Trash2, Reply, ReplyAll, Forward, MailOpen, MailCheck, Paperclip, Download, Star, Pin, Printer, Undo2, Eye, X, Send, CheckSquare, CalendarClock, ShieldAlert, Flag, AlarmClock, VolumeX, Volume2, Languages, LockKeyhole, MoreHorizontal, ChevronRight, AlertTriangle } from "lucide-react";
 import { Avatar, Button, ConfirmModal, EmptyState, PasswordInput, Spinner, cn, toast } from "@/components/ui";
 import { formatTime } from "@/components/MailList";
@@ -47,6 +47,14 @@ export default function MailView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   // 附件预览:image/pdf 用 objectURL 在模态内展示
   const [preview, setPreview] = useState<{ url: string; filename: string; isImage: boolean } | null>(null);
+  // 预览 objectURL 引用:邮件切换/组件卸载时释放,防泄漏与跨邮件状态残留
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  useEffect(() => {
+    return () => {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current.url);
+    };
+  }, [mail?.id]);
   // 已读回执:发送后本地标记,避免重复请求
   const [receiptSent, setReceiptSent] = useState(false);
   // 邮件追踪状态(已发送且开启追踪的邮件:按收件人展示已读/未读)
@@ -116,6 +124,7 @@ export default function MailView({
   }
   // 会议邀请回复状态:null=未回复
   const [inviteReply, setInviteReply] = useState<"" | "accepted" | "tentative" | "declined">("");
+  const [inviteBusy, setInviteBusy] = useState(false);
   // 快速回复:一行式纯文本回复(Enter 发送)
   const [quickReply, setQuickReply] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
@@ -241,7 +250,7 @@ export default function MailView({
 
   useEffect(() => setRemoteCount(rendered.count), [rendered.count]);
 
-  // 外部链接点击拦截:确认后新窗口打开(同域放行)
+  // 外部链接点击拦截:确认后新窗口打开(同域放行;非 http/https/mailto 一律忽略)
   function onBodyClick(e: React.MouseEvent<HTMLDivElement>) {
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;
@@ -250,6 +259,10 @@ export default function MailView({
     try {
       const url = new URL(href, window.location.origin);
       if (url.origin === window.location.origin) return;
+      // 协议白名单:javascript:/data:/vbscript: 等一律拦截,防自 XSS
+      if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "mailto:") {
+        return;
+      }
     } catch {
       return;
     }
@@ -309,15 +322,18 @@ export default function MailView({
     }
   }
 
-  // 回复会议邀请(接受/暂定/拒绝)
+  // 回复会议邀请(接受/暂定/拒绝);busy 防连点重复提交
   async function replyInvite(status: "accepted" | "tentative" | "declined") {
-    if (!mail) return;
+    if (!mail || inviteBusy) return;
+    setInviteBusy(true);
     try {
       await api.post(`/mails/${mail.id}/invite-reply`, { status });
       setInviteReply(status);
       toast(t("view.invite_replied"));
     } catch (e) {
       toast(e instanceof Error ? e.message : t("view.invite_failed"));
+    } finally {
+      setInviteBusy(false);
     }
   }
 
@@ -465,7 +481,7 @@ export default function MailView({
         `h1{font-size:20px}.meta{color:#666;font-size:13px;border-bottom:1px solid #ddd;padding-bottom:12px;margin-bottom:16px}` +
         `.body{line-height:1.7;font-size:14px}img{max-width:100%}@media print{body{margin:0}}</style></head><body>` +
         `<h1>${title}</h1>` +
-        `<div class="meta">${t("compose.from")}: ${from} &lt;${mail.from}&gt;<br/>` +
+        `<div class="meta">${t("compose.from")}: ${from} &lt;${escHtml(mail.from)}&gt;<br/>` +
         `${t("view.to").replace("{to}", mail.to.replace(/</g, "&lt;"))}<br/>${t("compose.date")}: ${new Date(mail.date * 1000).toLocaleString(locale)}</div>` +
         `<div class="body">${rendered.html || ""}</div>` +
         `<script>window.onload=()=>{setTimeout(()=>window.print(),300)}</` + `script></body></html>`
@@ -891,7 +907,8 @@ export default function MailView({
               <iframe
                 src={preview.url}
                 title={preview.filename}
-                sandbox="allow-same-origin"
+                // 无 allow-scripts/allow-same-origin:PDF 渲染在完全沙箱内,防脚本执行
+                sandbox=""
                 className="h-full w-full rounded-card border border-ink-700 bg-white"
                 onClick={(e) => e.stopPropagation()}
               />
@@ -908,7 +925,15 @@ export default function MailView({
           confirmLabel={t("view.link_continue")}
           cancelLabel={t("common.cancel")}
           onConfirm={() => {
-            window.open(pendingLink, "_blank", "noopener,noreferrer");
+            // 二次校验协议(防 pendingLink 被篡改为 javascript: 等)
+            try {
+              const u = new URL(pendingLink);
+              if (u.protocol === "http:" || u.protocol === "https:") {
+                window.open(pendingLink, "_blank", "noopener,noreferrer");
+              }
+            } catch {
+              /* 非法 URL 忽略 */
+            }
             setPendingLink(null);
           }}
           onClose={() => setPendingLink(null)}

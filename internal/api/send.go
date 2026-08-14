@@ -56,6 +56,12 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req sendRequest
 	var files []mailparse.AttachmentFile
 
+	// 发信频率限制(防被攻破账号成为垃圾邮件出口):每账号每分钟 120 封
+	if u0 := currentUserID(r); u0 > 0 && !s.sendLim.allow(u0, time.Now()) {
+		writeErr(w, http.StatusTooManyRequests, "发送过于频繁,请稍后再试")
+		return
+	}
+
 	// 附件大小上限(账户级优先,全局兜底,0=不限)。
 	u := s.currentUser(r)
 	maxAtt := int64(noAttachmentLimit)
