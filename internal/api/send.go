@@ -62,12 +62,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 附件大小上限(账户级优先,全局兜底,0=不限)。
+	// 附件大小上限(全局配置 limits.max_attachment_bytes,0=不限)。
 	u := s.currentUser(r)
-	maxAtt := int64(noAttachmentLimit)
-	if u != nil {
-		maxAtt = effectiveMaxAttachment(u, s.cfg.Limits)
-	}
+	maxAtt := effectiveMaxAttachment(s.cfg.Limits)
 
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		var err error
@@ -272,10 +269,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var outboxIDs []int64
-	// 追踪像素 URL 的 scheme 跟随部署配置(PublicURL),避免纯 HTTP 环境注入 https 链接失效
-	pixelScheme := "https"
-	if pu, perr := url.Parse(s.cfg.Server.PublicURL); perr == nil && pu.Scheme != "" {
-		pixelScheme = pu.Scheme
+	// 追踪像素 URL 基于 PublicURL(Web 对外地址),确保收件人可回访追踪端点;
+	// 未配置 PublicURL 时回退 scheme=https + SMTP 主机名(生产反代场景两者应保持一致)。
+	pixelBase := strings.TrimSuffix(strings.TrimSpace(s.cfg.Server.PublicURL), "/")
+	if pu, perr := url.Parse(pixelBase); perr != nil || pu.Scheme == "" || pu.Host == "" {
+		pixelBase = ""
 	}
 	for _, it := range items {
 		// 每封独立 Message-ID(邮件追踪以其关联记录,群发单显时各封不同)
@@ -285,14 +283,18 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		// 邮件追踪:仅对 HTML 邮件生效,正文尾部注入 1px 像素并按收件人登记(失败不阻断发送)
 		itHtml := it.html
 		if req.Track && itHtml != "" {
+			pixelURL := pixelBase
+			if pixelURL == "" {
+				pixelURL = "https://" + s.hostname
+			}
 			for _, rcpt := range it.to {
 				token := randomHex(24)
 				if err := s.store.CreateMailTracking(r.Context(), c.UserID, mid, rcpt, token); err != nil {
 					s.logger.Warn("登记邮件追踪失败", "rcpt", rcpt, "error", err)
 				}
 				itHtml += fmt.Sprintf(
-					`<img src="%s://%s/api/v1/track/%s" width="1" height="1" style="display:none" alt=""/>`,
-					pixelScheme, s.hostname, token)
+					`<img src="%s/api/v1/track/%s" width="1" height="1" style="display:none" alt=""/>`,
+					pixelURL, token)
 			}
 		}
 

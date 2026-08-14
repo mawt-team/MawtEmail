@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mawtemail/mawtemail/internal/events"
 	"github.com/mawtemail/mawtemail/internal/store"
 )
 
@@ -86,7 +87,17 @@ func (s *Server) handleAdminCreateAnnouncement(w http.ResponseWriter, r *http.Re
 		writeErr(w, http.StatusInternalServerError, "创建公告失败")
 		return
 	}
+	// 立即生效的公告推送给全部在线用户(SSE 收到后刷新公告列表)
+	s.broadcastAnnouncement(a.Title)
 	writeJSON(w, http.StatusOK, created)
+}
+
+// broadcastAnnouncement 公告发布/更新时向全部在线订阅者广播刷新事件(幂等,失败静默)。
+func (s *Server) broadcastAnnouncement(title string) {
+	if s.bus == nil {
+		return
+	}
+	s.bus.Broadcast(events.Event{Type: events.TypeAnnouncement, Title: title})
 }
 
 // handleAdminUpdateAnnouncement 更新公告(全字段)。
@@ -115,6 +126,8 @@ func (s *Server) handleAdminUpdateAnnouncement(w http.ResponseWriter, r *http.Re
 		writeErr(w, http.StatusInternalServerError, "更新公告失败")
 		return
 	}
+	// 更新后广播,在线用户刷新公告列表
+	s.broadcastAnnouncement(a.Title)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

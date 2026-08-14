@@ -22,7 +22,9 @@ type CalendarShare struct {
 func (s *Store) CreateCalendarShare(ctx context.Context, actor, ownerID int64, shareeEmail, perm string) error {
 	var shareeID int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT id FROM users WHERE lower(email) = lower($1) AND is_active AND NOT is_deleted`,
+		SELECT u.id FROM users u
+		JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+		WHERE lower(u.local_part || '@' || d.name) = lower($1) AND u.is_active AND NOT u.is_deleted`,
 		shareeEmail).Scan(&shareeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -49,10 +51,11 @@ func (s *Store) CreateCalendarShare(ctx context.Context, actor, ownerID int64, s
 // ListCalendarSharesFor 返回共享给某用户(被共享人)的日历属主列表。
 func (s *Store) ListCalendarSharesFor(ctx context.Context, shareeID int64) ([]CalendarShare, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT cs.id, cs.owner_id, u.display_name, u.email, cs.perm, cs.created_at
+		SELECT cs.id, cs.owner_id, u.display_name, u.local_part || '@' || d.name, cs.perm, cs.created_at
 		FROM calendar_shares cs
-		JOIN users u ON u.id = cs.owner_id
-		WHERE cs.sharee_id = $1 AND NOT cs.is_deleted AND NOT u.is_deleted
+		JOIN users u ON u.id = cs.owner_id AND NOT u.is_deleted
+		JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+		WHERE cs.sharee_id = $1 AND NOT cs.is_deleted
 		ORDER BY cs.created_at DESC`, shareeID)
 	if err != nil {
 		return nil, err
@@ -79,10 +82,11 @@ func (s *Store) ListCalendarSharesFor(ctx context.Context, shareeID int64) ([]Ca
 // ListCalendarSharesBy 返回某用户(属主)共享出去的日历列表。
 func (s *Store) ListCalendarSharesBy(ctx context.Context, ownerID int64) ([]CalendarShare, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT cs.id, cs.owner_id, u.display_name, u.email, cs.perm, cs.created_at
+		SELECT cs.id, cs.owner_id, u.display_name, u.local_part || '@' || d.name, cs.perm, cs.created_at
 		FROM calendar_shares cs
-		JOIN users u ON u.id = cs.sharee_id
-		WHERE cs.owner_id = $1 AND NOT cs.is_deleted AND NOT u.is_deleted
+		JOIN users u ON u.id = cs.sharee_id AND NOT u.is_deleted
+		JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+		WHERE cs.owner_id = $1 AND NOT cs.is_deleted
 		ORDER BY cs.created_at DESC`, ownerID)
 	if err != nil {
 		return nil, err

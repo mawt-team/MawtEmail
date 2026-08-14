@@ -30,7 +30,12 @@ function toDateInput(d: Date) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 function dateInput(iso: string) { return iso ? iso.slice(0, 10) : ""; }
-function datetimeInput(iso: string) { return iso ? new Date(iso).toISOString().slice(0, 16) : ""; }
+// datetime-local 需要本地时区字符串;toISOString 输出 UTC,直接截取会偏移时区
+function datetimeInput(iso: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? "" : toLocalInput(d);
+}
 function isoWeek(d: Date) {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const dayNum = (date.getUTCDay() + 6) % 7;
@@ -38,20 +43,13 @@ function isoWeek(d: Date) {
   const firstThursday = new Date(Date.UTC(date.getUTCFullYear(), 0, 4));
   return 1 + Math.round(((date.getTime() - firstThursday.getTime()) / 86400000 - 3 + ((firstThursday.getUTCDay() + 6) % 7)) / 7);
 }
-function weekDayZh(d: Date) {
-  return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()];
-}
+// 星期缩写键(getDay() 索引 → i18n 键后缀)
+const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
 // ---- 联系人生日 ----
 interface Birthday { name: string; month: number; day: number; }
 
-// ---- 默认"我的日历"分类(静态图例,事件无分类字段) ----
-const DEFAULT_MY_CALENDARS: MyCalendarItem[] = [
-  { id: "default", label: "默认", color: "#4a90e2" },
-  { id: "work",    label: "工作", color: "#34a853" },
-  { id: "life",    label: "生活", color: "#ea4335" },
-  { id: "holiday", label: "节假日", color: "#9e9e9e" },
-];
+// ---- 我的日历(本地日历整体;事件无分类字段,不展示虚假子分类图例) ----
 
 export default function Calendar() {
   const { t } = useI18n();
@@ -73,7 +71,9 @@ export default function Calendar() {
   const [birthdays, setBirthdays] = useState<Birthday[]>([]);
 
   // ---- 我的日历分类 & 其他日历 ----
-  const [myCalendars] = useState<MyCalendarItem[]>(DEFAULT_MY_CALENDARS);
+  const [myCalendars] = useState<MyCalendarItem[]>(() => [
+    { id: "default", label: t("calendar.my_calendar"), color: "#4a90e2" },
+  ]);
   const [otherCalendars, setOtherCalendars] = useState<OtherCalendarItem[]>([]);
 
   // ---- 编辑面板 ----
@@ -231,21 +231,23 @@ export default function Calendar() {
     );
   }, [anchor, weekStart]);
 
-  // ---- 标题 ----
+  // ---- 标题(i18n;周数仅在对应视图展示) ----
   const titleText = useMemo(() => {
     const y = anchor.getFullYear();
     const m = anchor.getMonth() + 1;
     const d = anchor.getDate();
     const wn = isoWeek(anchor);
-    if (view === "day") {
-      return `${m}月${d}日 (${weekDayZh(anchor)}) 第${wn}周`;
-    }
-    if (view === "week") {
-      return `${y}年${m}月 第${wn}周`;
-    }
-    // month
-    return showWeeks ? `${y}年${m}月 第${wn}周` : `${y}年${m}月`;
-  }, [view, anchor, showWeeks]);
+    const fmt = (key: string) =>
+      t(key)
+        .replace("{y}", String(y))
+        .replace("{m}", String(m))
+        .replace("{d}", String(d))
+        .replace("{wd}", t(`calendar.wd_${WEEKDAY_KEYS[anchor.getDay()]}`))
+        .replace("{w}", String(wn));
+    if (view === "day") return fmt("calendar.title_day");
+    if (view === "week") return fmt("calendar.title_week");
+    return fmt(showWeeks ? "calendar.title_month_weeks" : "calendar.title_month");
+  }, [view, anchor, showWeeks, t]);
 
   // ---- 编辑面板 ----
   function startEdit(e?: CalEvent, day?: Date, hour?: number) {

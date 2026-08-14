@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  Palette, Zap, Clock, ShieldCheck, Keyboard, Info, X, PenLine, MailOpen, Globe2, CircleUserRound, ListTodo, Mail, Server, AtSign, Folder,
+  Palette, Zap, Clock, ShieldCheck, Keyboard, Info, X, PenLine, MailOpen, Globe2, CircleUserRound, ListTodo, Mail, Server, AtSign, Folder, UserPlus,
 } from "lucide-react";
 import { ActionBar, Button, toast, cn } from "@/components/ui";
 import { useModalBack } from "@/lib/useModalBack";
@@ -20,8 +20,9 @@ import ServerPage from "./sections/ServerSection";
 import AboutPage from "./sections/AboutSection";
 import AliasRequestsPage from "./sections/AliasRequestsSection";
 import FoldersLabelsPage from "./sections/FoldersLabelsSection";
+import DelegationPage from "./sections/DelegationSection";
 
-export type SettingsCat = "profile" | "appearance" | "automation" | "scheduled" | "security" | "signature" | "shortcuts" | "mailread" | "tasks" | "account" | "external" | "server" | "alias" | "folders" | "about";
+export type SettingsCat = "profile" | "appearance" | "automation" | "scheduled" | "security" | "signature" | "shortcuts" | "mailread" | "tasks" | "account" | "external" | "server" | "alias" | "folders" | "delegation" | "about";
 
 // SettingsCenter:设置中心整页 = 左分类导航 + 设置搜索 + 内容卡片 + 底部固定操作栏
 // 各分类内容见 sections/ 子目录;保存按钮唯一位置在底部操作栏。
@@ -47,6 +48,7 @@ export default function SettingsCenter({ initial, initialAccount, onClose }: { i
     { key: "shortcuts", label: t("settings.shortcuts"), icon: Keyboard },
     { key: "alias", label: t("settings.alias"), icon: AtSign },
     { key: "folders", label: t("settings.folders_labels"), icon: Folder },
+    { key: "delegation", label: t("settings.delegation"), icon: UserPlus },
     { key: "about", label: t("settings.about"), icon: Info },
   ];
   return (
@@ -119,6 +121,7 @@ export default function SettingsCenter({ initial, initialAccount, onClose }: { i
               {cat === "shortcuts" && <ShortcutsPage />}
               {cat === "alias" && <AliasRequestsPage />}
               {cat === "folders" && <FoldersLabelsPage />}
+              {cat === "delegation" && <DelegationPage />}
               {cat === "about" && <AboutPage />}
             </div>
           </div>

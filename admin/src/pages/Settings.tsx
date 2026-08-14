@@ -8,7 +8,6 @@ import { useI18n } from "@/i18n";
 
 interface RegistrationSettings {
   open_registration: boolean;
-  require_verify: boolean;
   require_trusted_email: boolean;
   require_approval: boolean;
   domain_whitelist: string[];

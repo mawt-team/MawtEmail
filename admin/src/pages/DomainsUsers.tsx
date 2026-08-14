@@ -558,7 +558,9 @@ export default function DomainsUsers() {
                         fn: async () => {
                           await api.post(`/admin/users/${u.id}/restore`);
                           toast(t("users.restored"));
-                          await Promise.all([loadUsers(sel ?? 0), loadDeleted()]);
+                          await loadDeleted();
+                          // 仅当选域存在时刷新用户列表,避免请求非法域 ID 报错
+                          if (sel !== null) await loadUsers(sel);
                         },
                       })}
                     >

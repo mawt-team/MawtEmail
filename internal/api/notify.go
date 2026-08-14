@@ -230,8 +230,12 @@ func DefaultNotifyTemplate(event, language string) domain.NotifyTemplate {
 	return t
 }
 
-// siteName 站点名(模板变量 {{site_name}})。
+// siteName 站点名(模板变量 {{site_name}};优先管理端品牌设置,缺省回落 "MawtEmail")。
 func (s *Server) siteName() string {
+	b := s.brandSettings(context.Background())
+	if strings.TrimSpace(b.SiteName) != "" {
+		return b.SiteName
+	}
 	return "MawtEmail"
 }
 

@@ -13,7 +13,6 @@ const (
 // RegistrationSettings 控制用户注册和验证。
 type RegistrationSettings struct {
 	OpenRegistration    bool     `json:"open_registration"`    // 开放注册:允许新用户注册
-	RequireVerify      bool     `json:"require_verify"`      // (已废弃)邮箱验证:原发到本域邮箱形成死循环,改用 RequireTrustedEmail
 	RequireTrustedEmail bool     `json:"require_trusted_email"` // 信任邮箱验证:注册时需填写可达信任邮箱并收码验证
 	RequireApproval    bool     `json:"require_approval"`    // 注册审核:开启后新用户待管理员批准
 	DomainWhitelist    []string `json:"domain_whitelist"`    // 邮箱域名白名单(如 @qq.com、*.edu.cn;留空不限制)

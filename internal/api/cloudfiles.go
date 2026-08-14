@@ -108,7 +108,8 @@ func (s *Server) handleUploadCloudFile(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxCloud+(1<<20))
 	if err := r.ParseMultipartForm(maxCloud); err != nil {
-		writeErr(w, http.StatusBadRequest, "请上传文件(单文件 ≤ 200MB)")
+		// 文案中的上限跟随实际配置,避免误导排查
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("请上传文件(单文件 ≤ %dMB)", (maxCloud+(1<<20)-1)/(1<<20)))
 		return
 	}
 	defer r.MultipartForm.RemoveAll()

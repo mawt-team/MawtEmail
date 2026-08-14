@@ -222,7 +222,7 @@ func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []b
 			if err != nil {
 				return err
 			}
-			r.applyAutomation(ctx, d.Name, u, from, rel, data)
+			r.ApplyAutomation(ctx, d.Name, u, from, rel, data)
 			return nil
 		}
 		// 别名:转发到目标地址(可能是本地或外域)
@@ -415,9 +415,9 @@ func (r *Router) BounceLocal(ctx context.Context, to string, data []byte) error 
 	return err
 }
 
-// applyAutomation 在本地投递成功后应用用户自动化:过滤规则、自动回复、自动转发。
-// 失败仅记日志,不影响主投递。
-func (r *Router) applyAutomation(ctx context.Context, domainName string, u *domain.User, from string, rel string, data []byte) {
+// ApplyAutomation 在邮件落库成功后应用用户自动化:过滤规则、自动回复、自动转发。
+// 本地投递与外部代收共用(装配方把本方法注入 fetch.AutomationHook);失败仅记日志,不影响主流程。
+func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *domain.User, from string, rel string, data []byte) {
 	prefs, err := r.store.GetUserPrefs(ctx, u.ID)
 	if err != nil {
 		return

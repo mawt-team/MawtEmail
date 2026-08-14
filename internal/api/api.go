@@ -456,6 +456,7 @@ func (s *Server) protectedRoutes() http.Handler {
 	mux.HandleFunc("POST /api/v1/delegations", s.handleCreateDelegation)
 	mux.HandleFunc("DELETE /api/v1/delegations", s.handleDeleteDelegation)
 	mux.HandleFunc("GET /api/v1/delegated/{grantor}/mails", s.handleListDelegatedMails)
+	mux.HandleFunc("GET /api/v1/delegated/{grantor}/mails/{id}", s.handleGetDelegatedMail)
 
 	// 靓号别名申请(对标网易 VIP 邮箱,本项目免费)
 	mux.HandleFunc("POST /api/v1/alias-requests", s.handleCreateAliasRequest)

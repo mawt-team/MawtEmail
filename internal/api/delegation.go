@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mawtemail/mawtemail/internal/mailparse"
 	"github.com/mawtemail/mawtemail/internal/store"
 )
 
@@ -107,5 +108,61 @@ func (s *Server) handleListDelegatedMails(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items": s.toListView(items, s.threadInfo(r, items)),
 		"total": total,
+	})
+}
+
+// handleGetDelegatedMail 以只读视角读取授权人邮箱的某封邮件详情(委托访问)。
+// 不标记已读、不修改任何状态;校验 grantee 权限后按授权人视角读取。
+func (s *Server) handleGetDelegatedMail(w http.ResponseWriter, r *http.Request) {
+	grantorID, err := strconv.ParseInt(r.PathValue("grantor"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的授权人 ID")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件 ID")
+		return
+	}
+	uid := currentUserID(r)
+	ok, err := s.store.CanDelegateAccess(r.Context(), uid, grantorID)
+	if err != nil || !ok {
+		writeErr(w, http.StatusForbidden, "无权访问该邮箱")
+		return
+	}
+	m, err := s.store.GetMail(r.Context(), grantorID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "邮件不存在")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
+		return
+	}
+	u, err := s.store.GetUserByID(r.Context(), grantorID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询用户失败")
+		return
+	}
+	d, err := s.store.GetDomainByID(r.Context(), u.DomainID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询域失败")
+		return
+	}
+	raw, err := s.storage.GetMessage(d.Name, u.LocalPart, m.MaildirRel)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件文件不存在")
+		return
+	}
+	atts, _ := mailparse.ListAttachments(raw)
+	if atts == nil {
+		atts = []mailparse.Attachment{}
+	}
+	writeJSON(w, http.StatusOK, mailDetailView{
+		mailListView: s.toListView([]store.MailMessage{*m}, nil)[0],
+		BodyText:     m.BodyText,
+		HTMLBody:     m.HTMLBody,
+		Raw:          string(raw),
+		Attachments:  atts,
 	})
 }

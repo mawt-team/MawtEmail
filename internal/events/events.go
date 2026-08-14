@@ -10,6 +10,7 @@ const (
 	TypeCalendarReminder = "calendar_reminder"  // 日历事件提醒到点
 	TypeTaskReminder     = "task_reminder"      // 待办任务提醒到点
 	TypeMention          = "mention"            // 邮件群 @成员提醒
+	TypeAnnouncement     = "announcement"       // 公告发布/更新(广播给所有在线订阅者)
 )
 
 // Event 是一条推送事件。
@@ -65,6 +66,20 @@ func (b *Bus) Publish(ev Event) {
 		select {
 		case ch <- ev:
 		default: // 订阅者消费慢时丢弃,避免阻塞投递
+		}
+	}
+}
+
+// Broadcast 非阻塞地向全部在线订阅者推送事件(公告等面向全站的事件);channel 满时丢弃。
+func (b *Bus) Broadcast(ev Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, chans := range b.subs {
+		for ch := range chans {
+			select {
+			case ch <- ev:
+			default: // 订阅者消费慢时丢弃,避免阻塞投递
+			}
 		}
 	}
 }

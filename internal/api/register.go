@@ -20,7 +20,6 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	cap := s.captchaSettings(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registration_open":              reg.OpenRegistration,
-		"require_verify":                 reg.RequireVerify,
 		"require_trusted_email":          reg.RequireTrustedEmail,
 		"require_approval":               reg.RequireApproval,
 		"login_captcha":                  cap.LoginEnabled,

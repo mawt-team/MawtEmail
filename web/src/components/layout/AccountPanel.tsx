@@ -770,13 +770,6 @@ export default function AccountPanel({
                       <RefreshCw className="size-3.5" /> {t("external.fetch_now")}
                     </button>
                     <button
-                      onClick={() => { setExtMenu(0); fetchExt(a.id); }}
-                      title={t("account.fetch_history")}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-200 hover:bg-ink-850 cursor-pointer"
-                    >
-                      <RefreshCw className="size-3.5" /> {t("account.fetch_history")}
-                    </button>
-                    <button
                       onClick={() => { setExtMenu(0); moveExt(a.id, -1); }}
                       className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-200 hover:bg-ink-850 cursor-pointer"
                     >

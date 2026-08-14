@@ -63,7 +63,7 @@ export default function Login() {
     api
       .get<PublicConfig>("/public/config")
       .then(setCfg)
-      .catch(() => setCfg({ registration_open: false, require_verify: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "", trusted_email_domain_whitelist: [] }));
+      .catch(() => setCfg({ registration_open: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "", trusted_email_domain_whitelist: [] }));
   }, []);
 
   // 验证码发送倒计时

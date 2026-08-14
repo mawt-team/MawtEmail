@@ -114,7 +114,6 @@ export const api = {
 // ---- 类型定义 ----
 export interface PublicConfig {
   registration_open: boolean;
-  require_verify: boolean;
   require_trusted_email: boolean;
   require_approval: boolean;
   login_captcha: boolean;

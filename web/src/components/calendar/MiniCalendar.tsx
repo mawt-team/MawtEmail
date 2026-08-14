@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/components/ui";
+import { useI18n } from "@/i18n";
 import { lunarText } from "@/lib/lunar";
 
 interface MiniCalendarProps {
@@ -23,14 +24,15 @@ export default function MiniCalendar({
   onPrevMonth,
   onNextMonth,
 }: MiniCalendarProps) {
+  const { t } = useI18n();
   // 周起始偏移
   const dayOffset = (d: Date) =>
     weekStart === "mon" ? (d.getDay() + 6) % 7 : d.getDay();
 
   const weekLabels =
     weekStart === "mon"
-      ? ["一", "二", "三", "四", "五", "六", "日"]
-      : ["日", "一", "二", "三", "四", "五", "六"];
+      ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((k) => t(`calendar.month_${k}`))
+      : ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].map((k) => t(`calendar.month_${k}`));
 
   // 生成日格子(包含前月/后月填充)
   const first = new Date(year, month, 1);
@@ -67,7 +69,7 @@ export default function MiniCalendar({
       {/* 月份标题 */}
       <div className="mb-2 flex items-center justify-between">
         <span className="text-[13px] font-semibold text-ink-100">
-          {year}年{month + 1}月
+          {t("calendar.mini_title").replace("{y}", String(year)).replace("{m}", String(month + 1))}
         </span>
         <div className="flex items-center gap-0.5">
           <button

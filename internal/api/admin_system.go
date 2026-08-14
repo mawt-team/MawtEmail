@@ -8,8 +8,10 @@ import (
 	"github.com/mawtemail/mawtemail/internal/antivirus"
 )
 
-// Version 是服务版本号(管理端系统状态页展示;构建注入前暂为固定值)。
-const Version = "0.0.12"
+// Version 是服务版本号(客户端「关于我们」与管理端系统状态页展示)。
+// 构建脚本通过 -ldflags "-X github.com/mawtemail/mawtemail/internal/api.Version=<ver>" 注入;
+// 未注入时为开发默认值。
+var Version = "0.0.13"
 
 // handlePublicVersion 返回公开版本信息(客户端「关于我们」页展示,无需认证)。
 func (s *Server) handlePublicVersion(w http.ResponseWriter, _ *http.Request) {

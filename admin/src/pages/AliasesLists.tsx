@@ -149,7 +149,7 @@ export default function AliasesLists() {
         <div className="mt-3 flex gap-2">
           <Input placeholder={t("aliases.placeholder")} value={newAlias.local} onChange={(e) => setNewAlias({ ...newAlias, local: e.target.value })} className="max-w-32" />
           <Input placeholder={t("aliases.target_placeholder")} value={newAlias.target} onChange={(e) => setNewAlias({ ...newAlias, target: e.target.value })} className="max-w-48" />
-          <Button size="sm" onClick={run(async () => { await api.post("/admin/aliases", { domain_id: sel, local_part: newAlias.local, target_address: newAlias.target }); setNewAlias({ local: "", target: "" }); if (sel !== null) await loadDetail(sel); })}>
+          <Button size="sm" disabled={sel === null} onClick={run(async () => { await api.post("/admin/aliases", { domain_id: sel, local_part: newAlias.local, target_address: newAlias.target }); setNewAlias({ local: "", target: "" }); if (sel !== null) await loadDetail(sel); })}>
             <Plus className="size-3.5" /> {t("aliases.add")}
           </Button>
         </div>
@@ -212,7 +212,7 @@ export default function AliasesLists() {
         {lists.length === 0 && <TableEmpty colSpan={3} title={t("common.empty")} />}
         <div className="mt-3 flex gap-2">
           <Input placeholder={t("lists.placeholder")} value={newList} onChange={(e) => setNewList(e.target.value)} className="max-w-56" />
-          <Button size="sm" onClick={run(async () => { await api.post("/admin/lists", { domain_id: sel, address: newList }); setNewList(""); if (sel !== null) await loadDetail(sel); })}>
+          <Button size="sm" disabled={sel === null} onClick={run(async () => { await api.post("/admin/lists", { domain_id: sel, address: newList }); setNewList(""); if (sel !== null) await loadDetail(sel); })}>
             <Plus className="size-3.5" /> {t("lists.add")}
           </Button>
         </div>

@@ -23,7 +23,9 @@ type Delegation struct {
 func (s *Store) CreateDelegation(ctx context.Context, actor, grantorID int64, granteeEmail string, expiresAt *time.Time) error {
 	var granteeID int64
 	err := s.pool.QueryRow(ctx, `
-		SELECT id FROM users WHERE lower(email) = lower($1) AND is_active AND NOT is_deleted`,
+		SELECT u.id FROM users u
+		JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+		WHERE lower(u.local_part || '@' || d.name) = lower($1) AND u.is_active AND NOT u.is_deleted`,
 		granteeEmail).Scan(&granteeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -48,10 +50,11 @@ func (s *Store) CreateDelegation(ctx context.Context, actor, grantorID int64, gr
 // ListDelegationsBy 返回授权人授权出去的委托列表。
 func (s *Store) ListDelegationsBy(ctx context.Context, grantorID int64) ([]Delegation, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.grantor_id, u.email, d.perm, d.expires_at, d.created_at
+		SELECT d.id, d.grantor_id, u.local_part || '@' || du.name, d.perm, d.expires_at, d.created_at
 		FROM delegations d
-		JOIN users u ON u.id = d.grantee_id
-		WHERE d.grantor_id = $1 AND NOT d.is_deleted AND NOT u.is_deleted
+		JOIN users u ON u.id = d.grantee_id AND NOT u.is_deleted
+		JOIN domains du ON du.id = u.domain_id AND NOT du.is_deleted
+		WHERE d.grantor_id = $1 AND NOT d.is_deleted
 		ORDER BY d.created_at DESC`, grantorID)
 	if err != nil {
 		return nil, err
@@ -72,10 +75,11 @@ func (s *Store) ListDelegationsBy(ctx context.Context, grantorID int64) ([]Deleg
 // ListDelegationsFor 返回授予给该用户的委托列表(授权人邮箱)。
 func (s *Store) ListDelegationsFor(ctx context.Context, granteeID int64) ([]Delegation, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.grantor_id, u.email, d.perm, d.expires_at, d.created_at
+		SELECT d.id, d.grantor_id, u.local_part || '@' || du.name, d.perm, d.expires_at, d.created_at
 		FROM delegations d
-		JOIN users u ON u.id = d.grantor_id
-		WHERE d.grantee_id = $1 AND NOT d.is_deleted AND NOT u.is_deleted
+		JOIN users u ON u.id = d.grantor_id AND NOT u.is_deleted
+		JOIN domains du ON du.id = u.domain_id AND NOT du.is_deleted
+		WHERE d.grantee_id = $1 AND NOT d.is_deleted
 		  AND (d.expires_at IS NULL OR d.expires_at > now())
 		ORDER BY d.created_at DESC`, granteeID)
 	if err != nil {
@@ -99,7 +103,11 @@ func (s *Store) DeleteDelegation(ctx context.Context, actor, grantorID int64, gr
 	res, err := s.pool.Exec(ctx, `
 		UPDATE delegations SET is_deleted = TRUE, deleted_by = $3, deleted_at = now(),
 		 updated_by = $3, updated_at = now()
-		WHERE grantor_id = $1 AND grantee_id = (SELECT id FROM users WHERE lower(email) = lower($2))
+		WHERE grantor_id = $1 AND grantee_id = (
+			SELECT u.id FROM users u
+			JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+			WHERE lower(u.local_part || '@' || d.name) = lower($2) AND NOT u.is_deleted
+		)
 		  AND NOT is_deleted`, grantorID, granteeEmail, actor)
 	if err != nil {
 		return err

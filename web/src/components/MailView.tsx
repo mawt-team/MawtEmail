@@ -66,6 +66,10 @@ export default function MailView({
 
   useEffect(() => {
     setTracking(null);
+    // 跨邮件切换重置一次性状态:已读回执横幅/会议邀请回复/翻译结果,防串邮件
+    setReceiptSent(false);
+    setInviteReply("");
+    setTranslated(null);
     if (!mail || !mail.folder?.startsWith("sent")) return;
     let alive = true;
     api
@@ -748,7 +752,7 @@ export default function MailView({
                       <span className="inline-flex shrink-0 items-center gap-1 text-accent-400">
                         <MailCheck className="size-3.5" />
                         {t("view.tracking_read")}
-                        {tr.read_at ? ` · ${formatTime(new Date(tr.read_at).getTime())}` : ""}
+                        {tr.read_at ? ` · ${formatTime(Math.floor(new Date(tr.read_at).getTime() / 1000))}` : ""}
                       </span>
                     ) : (
                       <span className="shrink-0 text-ink-500">{t("view.tracking_unread")}</span>

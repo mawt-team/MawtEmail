@@ -466,6 +466,8 @@ func main() {
 	go autoTrashPurgeLoop(ctx, st, mailStorage, logger)
 
 	// 外部邮箱代收:每 15 分钟拉取启用账号的新邮件
+	// 注入自动化钩子:外部代收邮件与本地投递共用过滤规则/自动回复/自动转发
+	fetch.AutomationHook = router.ApplyAutomation
 	go externalFetchLoop(ctx, st, mailStorage, cfg.Auth.JWTSecret, cfg.External.InsecureSkipVerify, cfg.External.MaxMessageBytes, logger)
 
 	// 日历事件提醒:每 30 秒检查到点提醒并经事件总线推送(SSE)

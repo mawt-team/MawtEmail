@@ -85,11 +85,11 @@ func (s *Server) usageCounts(r *http.Request, userID, accountID int64) map[strin
 	}
 }
 
-// effectiveMaxAttachment 返回当前用户生效的附件上限(字节)。
+// effectiveMaxAttachment 返回当前用户生效的附件大小上限(字节)。
+// 附件上限为全局配置 limits.max_attachment_bytes(无账户级字段);0=不限制。
 // noAttachmentLimit 常量定义在 send.go。
-func effectiveMaxAttachment(u *domain.User, cfg config.LimitsConfig) int64 {
-	// 账户级 cloud_max_file_bytes 优先于全局
-	v := limitValueInt64(u.CloudMaxFileBytes, cfg.CloudMaxFileBytes)
+func effectiveMaxAttachment(cfg config.LimitsConfig) int64 {
+	v := cfg.MaxAttachmentBytes
 	if v == 0 {
 		return noAttachmentLimit
 	}

@@ -369,6 +369,8 @@ export default function Mailbox() {
         setMentionSignal((n) => n + 1);
         pushNotif("mail", t("mailbox.new_mention"));
       },
+      // 公告发布/更新:触发铃铛重新拉取公告列表
+      announcement: () => setAnnounceSignal((n) => n + 1),
       // 日历事件提醒到点:toast 提示(后台时补桌面通知)
       calendar_reminder: (data) => {
         let title = t("calendar.reminder_title");
@@ -410,6 +412,7 @@ export default function Mailbox() {
 
   const [module, setModule] = useState<ModuleKey>("mail");
   const [mentionSignal, setMentionSignal] = useState(0); // SSE mention 事件计数(IconRail 据此刷新 @提醒)
+  const [announceSignal, setAnnounceSignal] = useState(0); // SSE announcement 事件计数(IconRail 据此刷新公告)
   const [settingsCat, setSettingsCat] = useState<SettingsCat | null>(null);
   const [settingsInitialAccount, setSettingsInitialAccount] = useState<string | undefined>(undefined);
   const [folder, setFolder] = useState("qv:inbox");
@@ -1707,6 +1710,7 @@ export default function Mailbox() {
           notifications={notifications}
           onClearNotifications={() => setNotifications([])}
           mentionSignal={mentionSignal}
+          announceSignal={announceSignal}
         />
 
         {module === "mail" && (
@@ -2029,6 +2033,7 @@ export default function Mailbox() {
                 setSearchFilter({});
                 setCorrespondenceEmail(email);
               }}
+              onOpenMail={(mailId) => { setModule("mail"); setSelectedId(mailId); }}
             />
           </div>
         )}

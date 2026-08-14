@@ -23,6 +23,7 @@ type aggregateRuleView struct {
 	AccountID int64  `json:"account_id"`
 	Field     string `json:"field"`
 	Pattern   string `json:"pattern"`
+	Name      string `json:"name"` // 规则名(创建时可命名;系统生成的为默认名)
 	SortOrder int    `json:"sort_order"`
 }
 
@@ -100,6 +101,7 @@ func (s *Server) handleListAggregateRules(w http.ResponseWriter, r *http.Request
 			AccountID: ru.AccountID,
 			Field:     ru.Field,
 			Pattern:   ru.Pattern,
+			Name:      ru.Name,
 			SortOrder: ru.SortOrder,
 		})
 	}
@@ -176,6 +178,7 @@ func (s *Server) handleCreateAggregateRule(w http.ResponseWriter, r *http.Reques
 		AccountID: rule.AccountID,
 		Field:     rule.Field,
 		Pattern:   rule.Pattern,
+		Name:      rule.Name,
 		SortOrder: rule.SortOrder,
 	})
 }

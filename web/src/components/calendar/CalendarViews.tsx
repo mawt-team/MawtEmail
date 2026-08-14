@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import { Plus } from "lucide-react";
 import { cn } from "@/components/ui";
+import { useI18n } from "@/i18n";
 import { lunarText } from "@/lib/lunar";
 import type { CalEvent } from "./types";
 
@@ -18,9 +19,8 @@ function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-function weekDayShort(d: Date) {
-  return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()];
-}
+// 星期键(getDay() 索引 → i18n 键后缀)
+const WD_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
 function eventsOnDay(events: CalEvent[], d: Date) {
   return events.filter((e) => {
@@ -51,6 +51,7 @@ interface DayViewProps {
 }
 
 export function DayView({ date, today, events, showWeeks: _sw, onClickTime, onClickEvent }: DayViewProps) {
+  const { t } = useI18n();
   const isToday = sameDay(date, today);
   const nowMinutes = isToday ? today.getHours() * 60 + today.getMinutes() : -1;
   const hours = Array.from({ length: 24 }, (_, i) => i);
@@ -65,7 +66,7 @@ export function DayView({ date, today, events, showWeeks: _sw, onClickTime, onCl
     <div className="flex flex-col h-full overflow-hidden">
       {/* 全天区 */}
       <div className="flex shrink-0 border-b border-ink-700">
-        <div className="w-16 shrink-0 py-1 pr-2 text-right text-[11px] text-ink-400">全天</div>
+        <div className="w-16 shrink-0 py-1 pr-2 text-right text-[11px] text-ink-400">{t("calendar.all_day")}</div>
         <div className="flex-1 min-h-[28px] border-l border-ink-700 px-1 py-0.5 space-y-0.5">
           {allDayEvents.map((e) => (
             <button
@@ -162,6 +163,7 @@ interface WeekViewProps {
 export function WeekView({
   weekDays, today, selectedDate, events, showWeeks: _showWeeks, onClickDay, onClickTime, onClickEvent,
 }: WeekViewProps) {
+  const { t } = useI18n();
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const isToday = (d: Date) => sameDay(d, today);
   const isSelected = (d: Date) => sameDay(d, selectedDate);
@@ -191,7 +193,7 @@ export function WeekView({
               )}
               onClick={() => onClickDay(d)}
             >
-              <div className="text-[10px] text-ink-400">{weekDayShort(d)}</div>
+              <div className="text-[10px] text-ink-400">{t(`calendar.wd_${WD_KEYS[d.getDay()]}`)}</div>
               <div className="flex items-center justify-center gap-1">
                 {/* 日期 */}
                 <span
@@ -314,10 +316,11 @@ interface MonthViewProps {
 export function MonthView({
   year, month, today, selectedDate, events, weekStart, showWeeks, onClickDay, onClickEvent, onNewEvent,
 }: MonthViewProps) {
-  const weekLabels =
-    weekStart === "mon"
-      ? ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-      : ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const { t } = useI18n();
+  const wdKeys = weekStart === "mon"
+    ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    : ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const weekLabels = wdKeys.map((k) => t(`calendar.wd_${k}`));
 
   const dayOffset = (d: Date) =>
     weekStart === "mon" ? (d.getDay() + 6) % 7 : d.getDay();
@@ -348,7 +351,7 @@ export function MonthView({
       <div
         className={cn("grid shrink-0 border-b border-ink-700", showWeeks ? "grid-cols-[40px_repeat(7,1fr)]" : "grid-cols-7")}
       >
-        {showWeeks && <div className="py-2 text-center text-[11px] text-ink-400">周数</div>}
+        {showWeeks && <div className="py-2 text-center text-[11px] text-ink-400">{t("calendar.week_num")}</div>}
         {weekLabels.map((w, i) => (
           <div key={i} className="py-2 text-center text-[11px] text-ink-400 border-l border-ink-700 first:border-l-0">
             {w}

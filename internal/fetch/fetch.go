@@ -24,6 +24,10 @@ import (
 	"github.com/mawtemail/mawtemail/internal/store"
 )
 
+// AutomationHook 是收信后自动化钩子(过滤规则/自动回复/自动转发),由装配方(smtp.Router)注入。
+// 外部代收邮件与本地投递共用同一套用户自动化,保证行为一致;nil 表示不启用。
+var AutomationHook func(ctx context.Context, domainName string, u *domain.User, from string, rel string, data []byte)
+
 // Account 是代收任务的输入(密码已解密)。
 type Account struct {
 	ID       int64
@@ -168,6 +172,10 @@ func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID 
 		return false, err
 	}
 	_ = st.AdjustUsedBytes(ctx, 0, userID, int64(len(raw)))
+	// 自动化钩子:过滤规则/自动回复/自动转发与本地投递保持一致(仅在新增邮件时触发)
+	if AutomationHook != nil && meta.FromAddress != "" {
+		AutomationHook(ctx, domainName, u, meta.FromAddress, rel, raw)
+	}
 	return true, nil
 }
 

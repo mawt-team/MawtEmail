@@ -103,7 +103,7 @@ export default function Outbox() {
             </Td>
             <Td className="max-w-48 truncate text-ink-500" >{it.last_error || ""}</Td>
             <Td className="text-right">
-              {it.status === "pending" && (
+              {canWrite && it.status === "pending" && (
                 <button
                   className="text-xs text-ink-400 hover:text-danger cursor-pointer"
                   onClick={() => setConfirm({ kind: "withdraw", id: it.id })}
@@ -111,7 +111,7 @@ export default function Outbox() {
                   {t("outbox.withdraw")}
                 </button>
               )}
-              {it.status === "failed" && (
+              {canWrite && it.status === "failed" && (
                 <button
                   className="text-xs text-ink-400 hover:text-accent-400 cursor-pointer"
                   onClick={() => setConfirm({ kind: "retry", id: it.id })}

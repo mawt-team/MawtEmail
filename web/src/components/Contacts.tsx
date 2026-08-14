@@ -7,7 +7,7 @@ import {
   MessageCircle, Eraser,
 } from "lucide-react";
 import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings } from "@/api/client";
-import { Button, Input, Select, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
+import { Button, Input, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -49,9 +49,10 @@ function groupKey(c: Contact): string {
 
 // Contacts — 对标网易邮箱大师通讯录: 左分组树(邮件群) + 中列表 + 右详情面板
 // 邮件群详情对标微信群聊:可折叠面板/成员网格/群公告/备注/本群昵称/免打扰/置顶/清空与删除群聊
-export default function Contacts({ onCompose, onCorrespondence }: {
+export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
   onCompose?: (email: string) => void;
   onCorrespondence?: (email: string) => void; // 查找聊天记录:跳转邮件模块往来视图
+  onOpenMail?: (mailId: number) => void; // 打开指定邮件(往来邮件弹窗条目点击)
 }) {
   const { t } = useI18n();
   const [items, setItems] = useState<Contact[]>([]);
@@ -122,12 +123,12 @@ export default function Contacts({ onCompose, onCorrespondence }: {
         api.get<{ items: CorrMail[] }>(`/search?q=${encodeURIComponent(contactEmail)}&from=${encodeURIComponent(contactEmail)}&size=50`).catch(() => ({ items: [] })),
         api.get<{ items: CorrMail[] }>(`/search?q=${encodeURIComponent(contactEmail)}&to=${encodeURIComponent(contactEmail)}&size=50`).catch(() => ({ items: [] })),
       ]);
-      const fromMails = (fromRes?.items ?? []).map((m) => ({ ...m, folder: "inbox" }));
-      const toMails = (toRes?.items ?? []).map((m) => ({ ...m, folder: "sent" }));
-      // 合并去重
-      const seen = new Set<number>();
+      // 搜索结果已带真实 folder 字段(不覆盖),页签统计与点击打开才准确
       const all: CorrMail[] = [];
-      for (const m of [...fromMails, ...toMails]) { if (!seen.has(m.id)) { seen.add(m.id); all.push(m); } }
+      const seen = new Set<number>();
+      for (const m of [...(fromRes?.items ?? []), ...(toRes?.items ?? [])]) {
+        if (!seen.has(m.id)) { seen.add(m.id); all.push(m); }
+      }
       all.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
       setCorrMails(all);
     } catch { setCorrMails([]); }
@@ -765,7 +766,7 @@ export default function Contacts({ onCompose, onCorrespondence }: {
             <DetailRow icon={<Users className="size-3.5" />} label={t("contacts.field_group")} placeholder={t("contacts.ph_group")} value={assignedGroupNames} onChange={() => startEdit(selContact)} />
             <DetailRow icon={<Building className="size-3.5" />} label={t("contacts.field_company")} placeholder={t("contacts.ph_company")} value={selContact.company} onChange={() => startEdit(selContact)} />
             <DetailRow icon={<MessageSquare className="size-3.5" />} label={t("contacts.field_note")} placeholder={t("contacts.ph_note")} value={selContact.note} onChange={() => startEdit(selContact)} />
-            <DetailRow icon={<UserRound className="size-3.5" />} label={t("contacts.field_owner")} value={userEmail} onChange={() => {}} />
+            <DetailRow icon={<UserRound className="size-3.5" />} label={t("contacts.field_owner")} value={userEmail} static />
           </div>
         </div>
       )}
@@ -844,7 +845,7 @@ export default function Contacts({ onCompose, onCorrespondence }: {
                         <Avatar name={m.nickname || m.address} size={36} />
                         <div className="w-full truncate text-center text-[10px] leading-tight text-ink-300" title={m.address}>{shown}</div>
                         {m.address === userEmail && (
-                          <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-accent-500 text-[8px] font-bold text-on-accent">我</span>
+                          <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-accent-500 text-[8px] font-bold text-on-accent">{t("contacts.me")}</span>
                         )}
                         {isListOwner && m.address !== userEmail && (
                           <button onClick={() => setListConfirm({ title: t("contacts.member_remove_confirm"), message: t("common.confirm_delete"), fn: () => removeMember(m) })}
@@ -958,9 +959,7 @@ export default function Contacts({ onCompose, onCorrespondence }: {
               </div>
               <div className="flex items-center gap-3">
                 <label className="w-16 shrink-0 text-xs text-ink-300">{t("contacts.owner_label")}</label>
-                <Select value="account" className="flex-1 text-xs" onChange={() => {}}>
-                  <option value="account">{userEmail}</option>
-                </Select>
+                <div className="flex-1 truncate text-xs text-ink-200">{userEmail}</div>
               </div>
             </div>
             <div className="mt-6 flex justify-end gap-3">
@@ -1124,7 +1123,7 @@ export default function Contacts({ onCompose, onCorrespondence }: {
                 return (
                   <div className="divide-y divide-ink-800">
                     {filtered.map((m) => (
-                      <div key={m.id} className="flex items-center gap-3 px-4 py-3 hover:bg-ink-850 cursor-pointer">
+                      <div key={m.id} onClick={() => { setCorrOpen(false); onOpenMail?.(m.id); }} className="flex items-center gap-3 px-4 py-3 hover:bg-ink-850 cursor-pointer">
                         <Avatar name={m.from_name || m.from_addr} size={28} />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
@@ -1202,7 +1201,18 @@ export default function Contacts({ onCompose, onCorrespondence }: {
 }
 
 /* ---- 详情面板字段行 ---- */
-function DetailRow({ icon, label, value, placeholder, onChange }: { icon: React.ReactNode; label: string; value: string; placeholder?: string; onChange: () => void }) {
+function DetailRow({ icon, label, value, placeholder, onChange, static: isStatic }: { icon: React.ReactNode; label: string; value: string; placeholder?: string; onChange?: () => void; static?: boolean }) {
+  if (isStatic) {
+    return (
+      <div className="flex w-full items-center gap-3 border-b border-ink-800 py-3 px-1">
+        <span className="text-ink-400">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] text-ink-500">{label}</div>
+          <div className={cn("truncate text-xs", value ? "text-ink-200" : "text-ink-500")}>{value || placeholder || label}</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <button onClick={onChange} className="flex w-full items-center gap-3 border-b border-ink-800 py-3 text-left cursor-pointer hover:bg-ink-850 transition-colors rounded px-1">
       <span className="text-ink-400">{icon}</span>

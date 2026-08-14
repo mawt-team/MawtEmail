@@ -17,7 +17,8 @@ interface ClassificationRule {
 }
 
 const CATEGORIES = ["subscription", "ads", "spam"] as const;
-const MATCH_FIELDS = ["from_address", "subject"] as const;
+// 与后端白名单一致:发件人/主题/正文/邮件头部
+const MATCH_FIELDS = ["from_address", "subject", "body", "header"] as const;
 
 // 规则表单弹窗(新建/编辑共用)
 function RuleModal({

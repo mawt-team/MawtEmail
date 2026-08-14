@@ -247,7 +247,7 @@ func (s *Server) handleGetLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	limits := s.effectiveLimits(u)
 	// 补充 max_attachment_bytes 别名(前端兼容)
-	limits["max_attachment_bytes"] = effectiveMaxAttachment(u, s.cfg.Limits)
+	limits["max_attachment_bytes"] = effectiveMaxAttachment(s.cfg.Limits)
 	accountID := accountIDFromKey(accountKeyFromRequest(r))
 	// 用量计数
 	for k, v := range s.usageCounts(r, u.ID, accountID) {

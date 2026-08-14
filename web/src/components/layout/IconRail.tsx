@@ -54,6 +54,7 @@ export default function IconRail({
   notifications,
   onClearNotifications,
   mentionSignal = 0,
+  announceSignal = 0,
 }: {
   module: ModuleKey;
   onModule: (m: ModuleKey) => void;
@@ -61,6 +62,7 @@ export default function IconRail({
   notifications?: RailNotification[];
   onClearNotifications?: () => void;
   mentionSignal?: number; // Mailbox SSE 收到 mention 事件时递增,触发重新拉取
+  announceSignal?: number; // Mailbox SSE 收到 announcement 事件时递增,触发公告刷新
 }) {
   const { t, lang, setLang } = useI18n();
   const locale = lang === "zh" ? "zh-CN" : "en-US";
@@ -93,7 +95,7 @@ export default function IconRail({
 
   useEffect(() => {
     api.get<Announcement[]>("/announcements").then((a) => setAnnouncements(a ?? [])).catch(() => {});
-  }, []);
+  }, [announceSignal]);
 
   // @成员提醒(邮件群):挂载与 mentionSignal 变化时拉取(未读在前)
   const [mentions, setMentions] = useState<MentionItem[]>([]);
