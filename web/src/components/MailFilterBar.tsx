@@ -158,17 +158,17 @@ export function MailFilterBar({ configButton, tabs, filterTabs, filterTabsLabel,
   useEffect(() => {
     const container = containerRef.current;
     const root = rootRef.current;
-    // 无筛选项时整块筛选组件隐藏(快捷视图/草稿箱等),右侧操作无需折叠
+    // 左侧普通标签为空时，快捷筛选与操作仍可能在窄列中溢出，
+    // 因此仍需根据根容器宽度决定是否折叠。
     if (tabs.length === 0) {
       setVisibleCount(0);
-      setRootWidth(0);
-      return;
     }
-    if (!container || !root) return;
+    if (!root || (tabs.length > 0 && !container)) return;
     let raf = 0;
     const measure = () => {
-      const width = container.clientWidth;
+      const width = container?.clientWidth ?? 0;
       setRootWidth(root.clientWidth);
+      if (tabs.length === 0) return;
       const overflowReserve = 44;
       // 若 ref 尚未全部挂载,先用默认宽度估算,避免初次渲染时把所有 chips 折叠进「...」
       const readyRefs = chipRefs.current.filter(Boolean).length;
@@ -206,7 +206,7 @@ export function MailFilterBar({ configButton, tabs, filterTabs, filterTabsLabel,
     };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(container);
+    if (container) ro.observe(container);
     ro.observe(root);
     return () => {
       ro.disconnect();
