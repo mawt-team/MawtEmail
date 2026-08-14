@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, BellRing, Settings2, Paperclip, Wand2 } from "lucide-react";
 import { api, externalDisplayName, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
-import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, Button } from "@/components/ui";
+import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, PasswordInput, Button } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
 import { useDragResize } from "@/lib/useDragResize";
@@ -1171,6 +1171,21 @@ export default function Mailbox() {
     // 依赖时间戳确保 effect 重跑,配合 selectMail 重置守卫实现「再次进入编辑」
   }, [detailQuery.data, detailQuery.dataUpdatedAt, folder, composeOpen]);
 
+  // 阅读后自动标为已读:详情 GET 已按「阅读邮件后」偏好置已读,
+  // 列表/搜索缓存中该邮件仍显示未读时刷新,同步已读态与文件夹未读计数
+  useEffect(() => {
+    const m = detailQuery.data;
+    if (!m || !m.is_read) return;
+    const stale = qc
+      .getQueriesData<{ pages?: { items?: Mail[] }[] }>({ queryKey: ["mails"] })
+      .some(([, data]) => data?.pages?.some((p) => p.items?.some((it) => it.id === m.id && !it.is_read)));
+    if (!stale) return;
+    qc.invalidateQueries({ queryKey: ["mails"] });
+    qc.invalidateQueries({ queryKey: ["search"] });
+    qc.invalidateQueries({ queryKey: ["mailboxes"] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailQuery.data]);
+
   function openCompose(opts: {
     to?: string;
     subject?: string;
@@ -1539,8 +1554,7 @@ export default function Mailbox() {
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-6">
           <div className="w-full max-w-xs rounded-[10px] border border-ink-700 bg-ink-900 p-5 text-xs">
             <div className="mb-3 text-sm font-semibold text-ink-100">{t("lock.locked")}</div>
-            <Input
-              type="password"
+            <PasswordInput
               value={lockPass}
               onChange={(e) => setLockPass(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && unlock()}

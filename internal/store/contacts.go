@@ -207,9 +207,16 @@ func (s *Store) SuggestContacts(ctx context.Context, userID int64, q string, lim
 		limit = 10
 	}
 	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" {
-		return nil, nil
+	// 无查询词(如收件人输入 @ 触发)时返回最近往来的联系人,便于直接选人
+	cond := ""
+	limitPh := "$2"
+	args := []any{userID}
+	if q != "" {
+		cond = " AND (c.email ILIKE $2 OR c.name ILIKE $2)"
+		args = append(args, q+"%")
+		limitPh = "$3"
 	}
+	args = append(args, limit)
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+contactColumns+`
 		FROM contacts c
@@ -219,9 +226,9 @@ func (s *Store) SuggestContacts(ctx context.Context, userID int64, q string, lim
 			WHERE user_id = $1 AND NOT is_deleted AND folder IN ('inbox', 'sent')
 			GROUP BY lower(from_address)
 		) m ON m.addr = lower(c.email)
-		WHERE c.user_id = $1 AND NOT c.is_deleted AND (c.email ILIKE $2 OR c.name ILIKE $2)
+		WHERE c.user_id = $1 AND NOT c.is_deleted`+cond+`
 		ORDER BY COALESCE(m.n, 0) DESC, COALESCE(m.last, c.updated_at) DESC
-		LIMIT $3`, userID, q+"%", limit)
+		LIMIT `+limitPh, args...)
 	if err != nil {
 		return nil, err
 	}

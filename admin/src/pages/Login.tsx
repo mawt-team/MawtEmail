@@ -4,7 +4,7 @@ import { ArrowRight, ShieldCheck, Languages } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore, type User } from "@/store/auth";
 import { useBrand } from "@/store/brand";
-import { Button, Input, Spinner } from "@/components/ui";
+import { Button, Input, PasswordInput, Spinner } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 interface LoginResp {
@@ -113,7 +113,7 @@ export default function Login() {
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("login.password")}</label>
-                <Input type="password" required placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <PasswordInput required placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
               </div>
             </div>
           )}

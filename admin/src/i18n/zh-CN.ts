@@ -32,6 +32,8 @@ export const zhCN: Record<string, string> = {
   "common.add": "添加",
   "common.delete": "删除",
   "common.cancel": "取消",
+    "common.show_password": "显示密码",
+    "common.hide_password": "隐藏密码",
   "common.confirm": "确认",
   "common.confirm_delete": "确认删除?该操作不可撤销。",
   "common.empty": "暂无数据",

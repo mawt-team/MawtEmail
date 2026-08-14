@@ -29,6 +29,7 @@ services:
       - "${PANEL_APP_PORT_SMTP}:25"
       - "${PANEL_APP_PORT_SMTPS}:465"
       - "${PANEL_APP_PORT_SUBMIT}:587"
+      - "${PANEL_APP_PORT_POP3:-110}:110"
       - "${PANEL_APP_PORT_IMAPS}:993"
       - "${PANEL_APP_PORT_HTTP}:52100"
       - "${PANEL_APP_PORT_HEALTH}:52101"
@@ -42,6 +43,7 @@ services:
       MAWT_DKIM_ENABLED: "true"
       MAWT_DKIM_SELECTOR: ${MAWT_DKIM_SELECTOR}
       MAWT_DKIM_PRIVATE_KEY_FILE: "./keys/dkim.pem"
+      MAWT_SMTP_POP3_ADDR: ":110"
       MAWT_SMTP_TLS_CERT: "./keys/cert.pem"
       MAWT_SMTP_TLS_KEY: "./keys/key.pem"
       TZ: ${TZ:-Asia/Shanghai}

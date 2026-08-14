@@ -9,6 +9,7 @@ smtp:
   inbound_addr: ":25"
   submit_addr: ":587"
   smtps_addr: ":465"
+  pop3_addr: ":110"
   imaps_addr: ":993"
   hostname: "mail.example.com"
   tls_cert: "./keys/cert.pem"

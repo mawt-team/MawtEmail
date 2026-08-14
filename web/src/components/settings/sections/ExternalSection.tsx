@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2, RefreshCw, Globe } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, Input, Select, Switch, toast } from "@/components/ui";
+import { Button, Card, Input, PasswordInput, Select, Switch, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 // 外部邮箱账号(参考网易多账号聚合)
@@ -191,8 +191,7 @@ export default function ExternalPage() {
               onChange={(e) => setForm({ ...form, username: e.target.value })}
               className="max-w-44"
             />
-            <Input
-              type="password"
+            <PasswordInput
               placeholder={t("external.pass_ph")}
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}

@@ -4,7 +4,7 @@ import { ArrowRight, UserPlus } from "lucide-react";
 import { api, type Me } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
-import { Button, Input, Spinner } from "@/components/ui";
+import { Button, Input, PasswordInput, Spinner } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { useI18n } from "@/i18n";
 
@@ -234,8 +234,7 @@ export default function Register() {
             )}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("login.password")}</label>
-              <Input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 placeholder="••••••••"
@@ -245,8 +244,7 @@ export default function Register() {
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.confirm")}</label>
-              <Input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 placeholder="••••••••"

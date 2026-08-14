@@ -279,16 +279,22 @@ func (s *Server) handleGetMail(w http.ResponseWriter, r *http.Request) {
 		atts = []mailparse.Attachment{}
 	}
 
-	// 未读时置为已读(仅收件箱语义:new → cur;自定义文件夹不动)
+	// 未读时按「阅读邮件后」偏好决定是否自动置已读(仅收件箱语义:new → cur;自定义文件夹不动)
 	if !m.IsRead {
-		_ = s.store.UpdateMailFlags(r.Context(), uid, uid, id, true)
-		m.IsRead = true
-		if m.Folder == "inbox" {
-			if err := s.storage.MoveToCur(domainName, u.LocalPart, maildirName(m.MaildirRel)); err == nil {
-				// 同步索引中的实际路径:new/<name> → cur/<name>
-				cur := "cur/" + maildirName(m.MaildirRel)
-				if err := s.store.UpdateMaildirRel(r.Context(), uid, uid, id, cur); err == nil {
-					m.MaildirRel = cur
+		autoMark := true
+		if p, err := s.store.GetUserPrefs(r.Context(), uid); err == nil {
+			autoMark = p.MarkReadAfterOpen
+		}
+		if autoMark {
+			_ = s.store.UpdateMailFlags(r.Context(), uid, uid, id, true)
+			m.IsRead = true
+			if m.Folder == "inbox" {
+				if err := s.storage.MoveToCur(domainName, u.LocalPart, maildirName(m.MaildirRel)); err == nil {
+					// 同步索引中的实际路径:new/<name> → cur/<name>
+					cur := "cur/" + maildirName(m.MaildirRel)
+					if err := s.store.UpdateMaildirRel(r.Context(), uid, uid, id, cur); err == nil {
+						m.MaildirRel = cur
+					}
 				}
 			}
 		}

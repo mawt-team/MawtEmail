@@ -32,6 +32,8 @@ export const enUS: Record<string, string> = {
   "common.add": "Add",
   "common.delete": "Delete",
   "common.cancel": "Cancel",
+    "common.show_password": "Show password",
+    "common.hide_password": "Hide password",
   "common.confirm": "Confirm",
   "common.confirm_delete": "Delete? This cannot be undone.",
   "common.empty": "No data",

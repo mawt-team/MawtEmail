@@ -2,6 +2,8 @@
 export const enUS: Record<string, string> = {
   "common.save": "Save",
   "common.cancel": "Cancel",
+    "common.show_password": "Show password",
+    "common.hide_password": "Hide password",
   "common.delete": "Delete",
   "common.edit": "Edit",
   "common.close": "Close",

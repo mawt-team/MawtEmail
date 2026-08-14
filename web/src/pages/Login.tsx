@@ -6,7 +6,7 @@ import { ArrowRight, KeyRound, Languages, ShieldCheck } from "lucide-react";
 import { api, type Me } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
-import { Button, Input, Spinner, toast } from "@/components/ui";
+import { Button, Input, PasswordInput, Spinner, toast } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { getDeviceID } from "@/lib/device";
 import { useI18n } from "@/i18n";
@@ -343,8 +343,7 @@ export default function Login() {
                     <label className="mb-1.5 block text-xs font-medium text-ink-300">
                       {t("login.password")}
                     </label>
-                    <Input
-                      type="password"
+                    <PasswordInput
                       required
                       placeholder="••••••••"
                       value={password}

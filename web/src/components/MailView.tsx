@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Mail as MailIcon, Trash2, Reply, ReplyAll, Forward, MailOpen, MailCheck, Paperclip, Download, Star, Pin, Printer, Undo2, Eye, X, Send, CheckSquare, CalendarClock, ShieldAlert, Flag, AlarmClock, VolumeX, Volume2, Languages, LockKeyhole, MoreHorizontal, ChevronRight, AlertTriangle } from "lucide-react";
-import { Avatar, Button, ConfirmModal, EmptyState, Input, Spinner, cn, toast } from "@/components/ui";
+import { Avatar, Button, ConfirmModal, EmptyState, PasswordInput, Spinner, cn, toast } from "@/components/ui";
 import { formatTime } from "@/components/MailList";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
@@ -750,8 +750,7 @@ export default function MailView({
               <div className="mt-3 text-sm font-semibold text-ink-100">{t("guard.mail_locked")}</div>
               <p className="mt-1 text-xs text-ink-400">{t("guard.mail_locked_hint")}</p>
               <div className="mx-auto mt-4 flex max-w-xs gap-2">
-                <Input
-                  type="password"
+                <PasswordInput
                   value={mailLockPass}
                   onChange={(e) => setMailLockPass(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && unlockMail()}

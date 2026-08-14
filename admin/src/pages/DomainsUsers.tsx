@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2, RefreshCw, ShieldCheck, Globe, X, RotateCcw, Mail } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, Input, ConfirmModal, Badge, PageHeader, Pagination, Select, Table, TableEmpty, Tr, Td, FieldRow, ActionBar, toast, cn } from "@/components/ui";
+import { Button, Card, Input, PasswordInput, ConfirmModal, Badge, PageHeader, Pagination, Select, Table, TableEmpty, Tr, Td, FieldRow, ActionBar, toast, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -514,7 +514,7 @@ export default function DomainsUsers() {
             {canWriteUsers && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Input placeholder={t("users.local")} value={newUser.local} onChange={(e) => setNewUser({ ...newUser, local: e.target.value })} className="max-w-32" />
-                <Input placeholder={t("users.pass_ph")} type="password" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="max-w-40" />
+                <PasswordInput placeholder={t("users.pass_ph")} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="max-w-40" />
                 <Input type="number" min="0.001" step="any" placeholder={t("users.quota_create_ph")} title={t("users.quota_create_hint")} value={newUser.quota} onChange={(e) => setNewUser({ ...newUser, quota: e.target.value })} className="max-w-24" />
                 <Select value={newUser.unit} onChange={(e) => setNewUser({ ...newUser, unit: e.target.value as "GB" | "MB" })} className="py-1.5 text-xs">
                   <option value="GB">{t("users.quota_unit_gb")}</option>
@@ -609,7 +609,7 @@ export default function DomainsUsers() {
                   </FieldRow>
                   <FieldRow label={t("users.reset_pass")}>
                     <div className="flex gap-2">
-                      <Input placeholder={t("users.new_pass")} type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} className="max-w-56" disabled={!canWriteUsers} />
+                      <PasswordInput placeholder={t("users.new_pass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="max-w-56" disabled={!canWriteUsers} />
                       <Button variant="outline" size="sm" disabled={!canWriteUsers || newPass.length < 8} onClick={run(async () => {
                         await api.patch(`/admin/users/${detail.id}`, { password: newPass });
                         setNewPass("");

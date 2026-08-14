@@ -374,8 +374,10 @@ const RecipientInput = forwardRef<
           }
           setDraft(v);
           if (timer.current) clearTimeout(timer.current);
-          const q = v.trim();
-          if (q.length >= 1) {
+          // 输入 @ 唤起联系人下拉(对标网易邮箱大师):@ 为触发符,@ 后的文字作为查询词
+          const atMode = v.startsWith("@");
+          const q = (atMode ? v.slice(1) : v).trim();
+          if (atMode || q.length >= 1) {
             timer.current = setTimeout(async () => {
               try {
                 const r = await suggest(q);

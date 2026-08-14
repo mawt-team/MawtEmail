@@ -3,7 +3,7 @@ import { ShieldCheck, History, AlertTriangle, KeyRound, MonitorSmartphone, Monit
 import { api } from "@/api/client";
 import type { MailLockRule } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Input, Select, Switch, Spinner, Hint, Textarea, Badge, toast } from "@/components/ui";
+import { Button, Card, Input, PasswordInput, Select, Switch, Spinner, Hint, Textarea, Badge, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 // UserPrefs 与后端 /prefs 结构一致(通知开关持久化到服务端)
@@ -358,8 +358,8 @@ export default function SecurityPage() {
           <KeyRound className="size-4" /> {t("security.change_pass")}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Input type="password" placeholder={t("security.old_pass")} value={oldPass} onChange={(e) => setOldPass(e.target.value)} className="max-w-48" />
-          <Input type="password" placeholder={t("security.new_pass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="max-w-56" />
+          <PasswordInput placeholder={t("security.old_pass")} value={oldPass} onChange={(e) => setOldPass(e.target.value)} className="max-w-48" />
+          <PasswordInput placeholder={t("security.new_pass")} value={newPass} onChange={(e) => setNewPass(e.target.value)} className="max-w-56" />
           <Button size="sm" disabled={passBusy || !oldPass || newPass.length < 8} onClick={changePassword}>
             {passBusy ? <Spinner className="size-3.5 border-ink-600 border-t-accent-500" /> : t("security.change")}
           </Button>
@@ -663,8 +663,7 @@ export default function SecurityPage() {
             </div>
             <div className="mt-3 space-y-2.5">
               {(lockDlg === "change" || lockDlg === "clear") && (
-                <Input
-                  type="password"
+                <PasswordInput
                   placeholder={t("lock.old_ph")}
                   value={lockOld}
                   onChange={(e) => setLockOld(e.target.value)}
@@ -674,18 +673,17 @@ export default function SecurityPage() {
               {lockDlg === "forgot" && (
                 <>
                   <Input type="email" placeholder={t("lock.email_ph")} value={lockEmail} onChange={(e) => setLockEmail(e.target.value)} autoFocus />
-                  <Input type="password" placeholder={t("lock.acct_pass_ph")} value={lockAcctPass} onChange={(e) => setLockAcctPass(e.target.value)} />
+                  <PasswordInput placeholder={t("lock.acct_pass_ph")} value={lockAcctPass} onChange={(e) => setLockAcctPass(e.target.value)} />
                 </>
               )}
               {lockDlg !== "clear" && (
                 <>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     placeholder={lockDlg === "change" ? t("lock.new_ph") : t("lock.pass_ph")}
                     value={lockPass}
                     onChange={(e) => setLockPass(e.target.value)}
                   />
-                  <Input type="password" placeholder={t("lock.pass2_ph")} value={lockPass2} onChange={(e) => setLockPass2(e.target.value)} />
+                  <PasswordInput placeholder={t("lock.pass2_ph")} value={lockPass2} onChange={(e) => setLockPass2(e.target.value)} />
                 </>
               )}
               {lockDlg === "set" && <p className="text-[11px] leading-relaxed text-ink-500">{t("lock.idle_hint")}</p>}

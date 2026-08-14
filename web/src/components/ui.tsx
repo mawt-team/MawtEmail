@@ -1,8 +1,9 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { useEffect, useRef, useState, forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes } from "react";
-import { X, Info } from "lucide-react";
+import { X, Info, Eye, EyeOff } from "lucide-react";
 import { useDragResize } from "@/lib/useDragResize";
+import { useI18n } from "@/i18n";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -55,6 +56,30 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   )
 );
 Input.displayName = "Input";
+
+// ---- PasswordInput:带显示/隐藏切换的密码框 ----
+export const PasswordInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  ({ className, ...props }, ref) => {
+    const { t } = useI18n();
+    const [show, setShow] = useState(false);
+    return (
+      <div className={cn("relative", className)}>
+        <Input ref={ref} type={show ? "text" : "password"} {...props} className="pr-9" />
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={show ? t("common.hide_password") : t("common.show_password")}
+          title={show ? t("common.hide_password") : t("common.show_password")}
+          onClick={() => setShow((v) => !v)}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-400 transition-colors hover:text-ink-100 cursor-pointer"
+        >
+          {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+      </div>
+    );
+  }
+);
+PasswordInput.displayName = "PasswordInput";
 
 // ---- Textarea ----
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { KeyRound } from "lucide-react";
 import { api } from "@/api/client";
 import { useBrand } from "@/store/brand";
-import { Button, Input, Spinner } from "@/components/ui";
+import { Button, PasswordInput, Spinner } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 // ResetPassword 是密码重置页面:校验一次性令牌并设置新密码。
@@ -59,8 +59,7 @@ export default function ResetPassword() {
               <label className="mb-1.5 block text-xs font-medium text-ink-300">
                 {t("login.new_password")}
               </label>
-              <Input
-                type="password"
+              <PasswordInput
                 required
                 minLength={8}
                 autoFocus

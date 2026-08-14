@@ -56,6 +56,14 @@ additionalProperties:
           required: true
           rule: paramPort
           type: number
+        - default: 110
+          edit: true
+          envKey: PANEL_APP_PORT_POP3
+          labelEn: POP3 port
+          labelZh: POP3 收信端口(STLS)
+          required: true
+          rule: paramPort
+          type: number
         - default: 52100
           edit: true
           envKey: PANEL_APP_PORT_HTTP
