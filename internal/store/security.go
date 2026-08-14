@@ -103,6 +103,7 @@ type LoginAudit struct {
 	Success       bool      `json:"success"`
 	FailureReason string    `json:"failure_reason"`
 	CreatedAt     time.Time `json:"created_at"`
+	Location      string    `json:"location"`
 }
 
 // RecordLoginAudit 记录一次登录尝试(userID 在失败且未知用户时可为 nil)。

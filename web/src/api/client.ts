@@ -318,6 +318,7 @@ export interface Me {
   email: string;
   display_name: string;
   is_admin: boolean;
+  trusted_email_required: boolean;
 }
 
 // AliasRequest 靓号别名申请(对标网易 VIP 邮箱,本项目免费)

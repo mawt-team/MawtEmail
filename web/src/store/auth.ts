@@ -6,6 +6,7 @@ export interface User {
   email: string;
   display_name: string;
   is_admin: boolean;
+  trusted_email_required: boolean;
 }
 
 interface AuthState {

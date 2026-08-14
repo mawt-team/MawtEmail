@@ -199,6 +199,11 @@ func (s *Server) handleMyAudit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询登录记录失败")
 		return
 	}
+	if s.geoipDB != nil {
+		for i := range items {
+			items[i].Location = s.geoipDB.Lookup(items[i].IP)
+		}
+	}
 	writeItems(w, items)
 }
 

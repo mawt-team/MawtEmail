@@ -5,6 +5,7 @@ import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 import { api, type Me } from "@/api/client";
 import type { SetSave } from "./MailReadSection";
+import TrustedEmailSettings from "../TrustedEmailSettings";
 
 // 头像缩图边长与上限(服务端另限 256KB)
 const AVATAR_SIZE = 128;
@@ -181,6 +182,9 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
           </div>
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void onPickFile(e)} />
         </div>
+      </Card>
+      <Card>
+        <TrustedEmailSettings />
       </Card>
       <Card>
         <div className="text-sm font-semibold text-ink-100">{t("profile.display_name")}</div>

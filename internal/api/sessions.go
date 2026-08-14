@@ -16,6 +16,13 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询会话失败")
 		return
 	}
+	if s.geoipDB != nil {
+		for i := range items {
+			if items[i].Location == "" {
+				items[i].Location = s.geoipDB.Lookup(items[i].IP)
+			}
+		}
+	}
 	// 标记当前会话:优先按 device_id 匹配,回退到 IP+UA
 	ua := r.UserAgent()
 	ip := s.clientIP(r)

@@ -40,10 +40,11 @@ type loginResponse struct {
 
 // userView 是返回给客户端的用户信息。
 type userView struct {
-	ID          int64  `json:"id"`
-	Email       string `json:"email"`
-	DisplayName string `json:"display_name"`
-	IsAdmin     bool   `json:"is_admin"`
+	ID                   int64  `json:"id"`
+	Email                string `json:"email"`
+	DisplayName          string `json:"display_name"`
+	IsAdmin              bool   `json:"is_admin"`
+	TrustedEmailRequired bool   `json:"trusted_email_required"`
 }
 
 // handleLogin 客户端登录:校验用户名密码并签发令牌对,带 IP 级登录限流防暴力破解。
@@ -150,7 +151,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, requireCaptcha bo
 	// 管理端登录:必须拥有任意管理端权限,否则视为账号不存在
 	if requireAdmin {
 		perms := s.getPerms(r.Context(), u.ID)
-		if len(perms) == 0 {
+		if !adminAccessAllowed(perms) {
 			s.limiter.fail(ip, now)
 			s.auditLogin(r, &u.ID, false, "no admin permission")
 			writeErr(w, http.StatusUnauthorized, "账号不存在")
@@ -160,6 +161,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, requireCaptcha bo
 
 	s.issueSession(w, r, u, domainName, req.DeviceID)
 }
+
+func adminAccessAllowed(perms permSet) bool { return len(perms) > 0 }
 
 // issueSession 签发正式令牌对,登记会话记录并返回用户信息。
 func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.User, domainName, deviceID string) {
@@ -209,10 +212,11 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.
 		Token:        access,
 		RefreshToken: refresh,
 		User: &userView{
-			ID:          u.ID,
-			Email:       u.Email(domainName),
-			DisplayName: u.DisplayName,
-			IsAdmin:     u.IsAdmin,
+			ID:                   u.ID,
+			Email:                u.Email(domainName),
+			DisplayName:          u.DisplayName,
+			IsAdmin:              u.IsAdmin,
+			TrustedEmailRequired: u.TrustedEmail == "",
 		},
 		EvictedSessions: evicted,
 	})
@@ -279,7 +283,7 @@ func (s *Server) handleAdminTwoFA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	perms := s.getPerms(r.Context(), u.ID)
-	if len(perms) == 0 {
+	if !adminAccessAllowed(perms) {
 		s.auditLogin(r, &u.ID, false, "no admin permission")
 		writeErr(w, http.StatusUnauthorized, "账号不存在")
 		return
@@ -355,10 +359,11 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, userView{
-		ID:          u.ID,
-		Email:       u.Email(domainName),
-		DisplayName: u.DisplayName,
-		IsAdmin:     u.IsAdmin,
+		ID:                   u.ID,
+		Email:                u.Email(domainName),
+		DisplayName:          u.DisplayName,
+		IsAdmin:              u.IsAdmin,
+		TrustedEmailRequired: u.TrustedEmail == "",
 	})
 }
 
@@ -407,10 +412,11 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, userView{
-		ID:          u.ID,
-		Email:       u.Email(domainName),
-		DisplayName: u.DisplayName,
-		IsAdmin:     u.IsAdmin,
+		ID:                   u.ID,
+		Email:                u.Email(domainName),
+		DisplayName:          u.DisplayName,
+		IsAdmin:              u.IsAdmin,
+		TrustedEmailRequired: u.TrustedEmail == "",
 	})
 }
 

@@ -52,6 +52,7 @@ export default function Login() {
   // 验证码登录:发送倒计时
   const [loginCode, setLoginCode] = useState("");
   const [cooldown, setCooldown] = useState(0);
+  const [trustedSlot, setTrustedSlot] = useState<"primary" | "backup">("primary");
   // 公开配置(注册入口/人机验证开关/主域名)与人机验证状态
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [captchaId, setCaptchaId] = useState("");
@@ -82,6 +83,7 @@ export default function Login() {
         lang,
         captcha_id: captchaId,
         captcha_code: captchaCode,
+        trusted_slot: trustedSlot,
       });
       setForgotDone(true);
     } catch (err) {
@@ -107,6 +109,7 @@ export default function Login() {
         lang,
         captcha_id: captchaId,
         captcha_code: captchaCode,
+        trusted_slot: trustedSlot,
       });
       setCooldown(60);
       if (cfg?.login_captcha) {
@@ -197,6 +200,19 @@ export default function Login() {
     );
   };
 
+  const trustedSlotField = (
+    <div>
+      <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("trusted.send_to")}</label>
+      <div className="flex rounded-lg border border-ink-700 bg-ink-950 p-0.5">
+        {(["primary", "backup"] as const).map((value) => (
+          <button key={value} type="button" onClick={() => setTrustedSlot(value)} className={`flex-1 rounded-md px-3 py-1.5 text-xs cursor-pointer ${trustedSlot === value ? "bg-accent-500 text-on-accent" : "text-ink-400 hover:text-ink-100"}`}>
+            {t(`trusted.${value}`)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <div className="relative flex h-full items-center justify-center bg-ink-950">
       {/* 登录页语言切换(避免持久化英文后无法切回) */}
@@ -254,6 +270,7 @@ export default function Login() {
                   {emailField(true)}
                 </div>
               )}
+              {!forgotDone && trustedSlotField}
               {!forgotDone && cfg?.login_captcha && (
                 <CaptchaField
                   key={capNonce}
@@ -293,6 +310,7 @@ export default function Login() {
               </div>
               {mode === "code" ? (
                 <>
+                  {trustedSlotField}
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-ink-300">
                       {t("login.code")}

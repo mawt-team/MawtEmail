@@ -169,8 +169,13 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "请提供信任邮箱")
 			return
 		}
-		if _, _, ok := splitEmail(trusted); !ok {
+		_, trustedDomain, ok := splitEmail(trusted)
+		if !ok {
 			writeErr(w, http.StatusBadRequest, "信任邮箱格式不正确")
+			return
+		}
+		if !domainWhitelistAllowed(reg.DomainWhitelist, trustedDomain) {
+			writeErr(w, http.StatusForbidden, "该信任邮箱域名不在白名单内")
 			return
 		}
 		if strings.TrimSpace(req.Code) == "" {
@@ -223,6 +228,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		// 开放注册的新用户也拿全局默认容量(0=不限)
 		QuotaBytes: s.cfg.Limits.DefaultUserQuotaBytes,
 		IsActive:   active,
+		IsAdmin:    false,
 	})
 	if err != nil {
 		if err == store.ErrConflict {

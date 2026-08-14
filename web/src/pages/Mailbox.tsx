@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, BellRing, Settings2, Paperclip, Wand2 } from "lucide-react";
-import { api, externalDisplayName, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
+import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
 import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, PasswordInput, Button } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
@@ -22,6 +22,7 @@ import Tasks from "@/components/Tasks";
 import CloudFiles from "@/components/CloudFiles";
 import TrackingMails from "@/components/TrackingMails";
 import SettingsCenter, { type SettingsCat } from "@/components/settings/SettingsCenter";
+import TrustedEmailSettings from "@/components/settings/TrustedEmailSettings";
 
 const FOLDER_LABELS: Record<string, string> = {
   inbox: "folder.inbox",
@@ -224,8 +225,15 @@ function DragHandle({ onStart }: { onStart: (e: React.MouseEvent) => void }) {
 export default function Mailbox() {
   const qc = useQueryClient();
   const token = useAuthStore((s) => s.token);
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const brandName = useBrand((s) => s.siteName);
   const { t, lang } = useI18n();
+
+  // Refresh persisted sessions so accounts created before this feature cannot skip first-use binding.
+  useEffect(() => {
+    api.get<Me>("/me").then(setUser).catch(() => {});
+  }, [setUser]);
 
   // 通知偏好(服务端持久化);SSE 处理器经 ref 读取,避免重建 EventSource
   const { data: prefs } = useQuery({
@@ -1549,6 +1557,13 @@ export default function Mailbox() {
   return (
     <div className="flex h-full flex-col">
       <ToastHost />
+      {user?.trusted_email_required && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-5">
+          <div className="w-full max-w-md rounded-card border border-ink-700 bg-ink-900 p-5">
+            <TrustedEmailSettings required onPrimaryBound={() => setUser({ ...user, trusted_email_required: false })} />
+          </div>
+        </div>
+      )}
       {/* 安全锁解锁层(设锁后加载/回前台强制解锁) */}
       {locked && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-6">

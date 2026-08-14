@@ -26,6 +26,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		Lang        string `json:"lang"`
 		CaptchaID   string `json:"captcha_id"`
 		CaptchaCode string `json:"captcha_code"`
+		TrustedSlot string `json:"trusted_slot"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Email) == "" {
 		writeErr(w, http.StatusBadRequest, "请提供邮箱地址")
@@ -46,6 +47,12 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 
 	u, _, err := s.store.GetUserByEmail(r.Context(), email)
 	if err == nil && u.IsActive {
+		emails, lookupErr := s.store.GetTrustedEmails(r.Context(), u.ID)
+		to := selectTrustedEmail(emails, req.TrustedSlot)
+		if lookupErr != nil || to == "" {
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			return
+		}
 		// 32 字节随机令牌,库中只存 SHA-256 哈希
 		tokenBytes := make([]byte, 32)
 		if _, err := rand.Read(tokenBytes); err != nil {
@@ -66,12 +73,6 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 			lang = "zh"
 		}
 		expire := map[string]string{"zh": "1 小时", "en": "1 hour"}[lang]
-		// 重置链接优先发送到注册时验证过的信任邮箱(可达外部邮箱);
-		// 旧用户无信任邮箱时回退到注册邮箱,保证功能兼容。
-		to := u.TrustedEmail
-		if to == "" {
-			to = email
-		}
 		s.sendNotifyMail(r.Context(), to, domain.NotifyPasswordReset, lang, map[string]string{
 			"reset_link": link,
 			"expire":     expire,

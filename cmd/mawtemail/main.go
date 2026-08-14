@@ -1062,7 +1062,7 @@ func bootstrapDefaultAdmin(ctx context.Context, st *store.Store, cfg *config.Con
 	}); err != nil {
 		return fmt.Errorf("创建默认管理员: %w", err)
 	}
-	slog.Info("已创建默认管理员账户(首次部署自动生成,请立即登录并修改密码)",
+	slog.Warn("FIRST_RUN_ADMIN_CREDENTIALS 首次部署管理员凭据(请立即登录、绑定信任邮箱并修改密码)",
 		"email", "admin@"+cfg.Server.PrimaryDomain,
 		"password", password)
 	return nil

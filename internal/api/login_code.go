@@ -20,6 +20,7 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		Lang        string `json:"lang"`
 		CaptchaID   string `json:"captcha_id"`
 		CaptchaCode string `json:"captcha_code"`
+		TrustedSlot string `json:"trusted_slot"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Email) == "" {
 		writeErr(w, http.StatusBadRequest, "请提供邮箱地址")
@@ -41,6 +42,16 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
+	emails, err := s.store.GetTrustedEmails(r.Context(), u.ID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+	to := selectTrustedEmail(emails, req.TrustedSlot)
+	if to == "" {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	n, _ := rand.Int(rand.Reader, big.NewInt(1000000))
 	code := fmt.Sprintf("%06d", n.Int64())
 	if err := s.store.CreateVerifyCode(r.Context(), email, code, store.VerifyCodeLogin, 10*time.Minute); err != nil {
@@ -53,7 +64,7 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		lang = "zh"
 	}
 	expire := map[string]string{"zh": "10 分钟", "en": "10 minutes"}[lang]
-	s.sendNotifyMail(r.Context(), email, domain.NotifyLoginCode, lang, map[string]string{
+	s.sendNotifyMail(r.Context(), to, domain.NotifyLoginCode, lang, map[string]string{
 		"code": code, "expire": expire,
 	})
 	// 开发模式无法真正收信,把验证码写入日志便于联调
@@ -61,6 +72,13 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info("登录验证码(开发模式)", "email", email, "code", code)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func selectTrustedEmail(emails store.TrustedEmails, slot string) string {
+	if slot == "backup" {
+		return emails.Backup
+	}
+	return emails.Primary
 }
 
 // handleLoginCodeVerify 用邮箱验证码登录:校验验证码后签发会话。

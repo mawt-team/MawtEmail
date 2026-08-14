@@ -229,6 +229,9 @@ func (s *Server) protectedRoutes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("PUT /api/v1/me", s.handleUpdateMe)
+	mux.HandleFunc("GET /api/v1/trusted-emails", s.handleGetTrustedEmails)
+	mux.HandleFunc("POST /api/v1/trusted-emails/verify-code", s.handleSendTrustedEmailCode)
+	mux.HandleFunc("POST /api/v1/trusted-emails/confirm", s.handleConfirmTrustedEmail)
 	mux.HandleFunc("GET /api/v1/2fa/status", s.handle2FAStatus)
 	mux.HandleFunc("POST /api/v1/2fa/setup", s.handle2FASetup)
 	mux.HandleFunc("POST /api/v1/2fa/enable", s.handle2FAEnable)
