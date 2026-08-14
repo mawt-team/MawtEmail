@@ -541,6 +541,7 @@ func (s *Store) ListMailIDsByGroupAddr(ctx context.Context, userID int64, addr s
 
 // ListMailsByGroupAddr 返回当前用户与邮件群相关的最近邮件，供群聊时间线展示。
 // 垃圾箱和草稿不属于有效聊天记录；结果按时间正序返回，便于前端直接渲染。
+// 发件人同为群成员时同一邮件会在 sent 与 inbox 各存一份，按 message_id 去重(优先保留 sent 副本)。
 func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr, query string, limit int) ([]MailMessage, error) {
 	if limit < 1 || limit > 100 {
 		limit = 100
@@ -553,13 +554,20 @@ func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr, qu
 		       snooze_until, muted, body_text, html_body, note, created_at,
 		       receipt_requested, receipt_received, invite_uid, invite_organizer
 		FROM (
-			SELECT * FROM mail_messages
-			WHERE user_id = $1 AND NOT is_deleted AND folder NOT IN ('trash', 'drafts')
-			  AND (from_address ILIKE $2 OR to_addresses ILIKE $2 OR cc_addresses ILIKE $2)
-			  AND ($3 = '' OR from_address ILIKE $4 OR from_name ILIKE $4 OR subject ILIKE $4 OR body_text ILIKE $4 OR attachment_names ILIKE $4)
-			ORDER BY date DESC
-			LIMIT $5
-		) recent
+			SELECT recent.*, ROW_NUMBER() OVER (
+				PARTITION BY CASE WHEN message_id = '' THEN 'id:' || id::text ELSE message_id END
+				ORDER BY (folder = 'sent') DESC
+			) AS rn
+			FROM (
+				SELECT * FROM mail_messages
+				WHERE user_id = $1 AND NOT is_deleted AND folder NOT IN ('trash', 'drafts')
+				  AND (from_address ILIKE $2 OR to_addresses ILIKE $2 OR cc_addresses ILIKE $2)
+				  AND ($3 = '' OR from_address ILIKE $4 OR from_name ILIKE $4 OR subject ILIKE $4 OR body_text ILIKE $4 OR attachment_names ILIKE $4)
+				ORDER BY date DESC
+				LIMIT $5
+			) recent
+		) deduped
+		WHERE rn = 1
 		ORDER BY date ASC`, userID, "%"+addr+"%", query, "%"+query+"%", limit)
 	if err != nil {
 		return nil, err

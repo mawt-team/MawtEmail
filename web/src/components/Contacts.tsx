@@ -95,6 +95,9 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [mailLists, setMailLists] = useState<MailList[]>([]);    // 我的邮件群(创建的+加入的)
   const [selListId, setSelListId] = useState<number | null>(null); // 当前选中邮件群
   const [listMembers, setListMembers] = useState<MailListMember[]>([]);  // 群成员
+  const [membersByList, setMembersByList] = useState<Map<number, MailListMember[]>>(new Map()); // 侧栏群头像九宫格用
+  const [memberDetail, setMemberDetail] = useState<MailListMember | null>(null); // 成员详情弹窗
+  const [addMemberSugs, setAddMemberSugs] = useState<{ email: string; name: string }[]>([]); // 添加成员 @ 建议
   const [listRequests, setListRequests] = useState<MailListJoinRequest[]>([]); // 加入申请
   const [listBusy, setListBusy] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);   // 创建邮件群弹窗
@@ -186,18 +189,24 @@ export default function Contacts({ onCompose, onOpenMail }: {
     setItems(r.items ?? []);
   }, []);
 
-  // 加载我的邮件群(创建的 + 加入的)
+  // 加载我的邮件群(创建的 + 加入的),并拉取各群成员供侧栏九宫格头像使用
   const loadMailLists = useCallback(async () => {
     const r = await api.get<MailList[]>("/mail-lists");
-    setMailLists(r ?? []);
+    const lists = r ?? [];
+    setMailLists(lists);
+    const entries = await Promise.all(lists.map(async (l) => {
+      const ms = await api.get<MailListMember[]>(`/mail-lists/${l.id}/members`).catch(() => [] as MailListMember[]);
+      return [l.id, ms ?? []] as const;
+    }));
+    setMembersByList(new Map(entries));
   }, []);
 
-  // 打开邮件群详情:加载成员列表,群主同时加载加入申请
-  const openListDetail = useCallback(async (l: MailList) => {
+  // 打开邮件群详情:加载成员列表,群主同时加载加入申请(keepPanel=true 时保持详情面板折叠状态,用于刷新)
+  const openListDetail = useCallback(async (l: MailList, keepPanel = false) => {
     setSelListId(l.id);
     setSelId(null);
     setPanelOpen(false);
-    setPanelCollapsed(true);
+    if (!keepPanel) setPanelCollapsed(true);
     setChatFiles([]);
     setChatMentions([]);
     setListBusy(true);
@@ -441,6 +450,25 @@ export default function Contacts({ onCompose, onOpenMail }: {
 
   function fail(e: unknown) { toast(e instanceof Error ? e.message : t("settings.save_failed")); }
 
+  // 复制到剪贴板(优先 Clipboard API,非安全上下文降级 execCommand)
+  async function copyText(text: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      toast(t("common.copied"));
+    } catch { toast(t("common.copy_failed")); }
+  }
+
   function startEdit(c?: Contact) {
     setEditing(c ?? null);
     setEmail(c?.email ?? "");
@@ -578,6 +606,23 @@ export default function Contacts({ onCompose, onOpenMail }: {
     return chatSearchResults;
   }, [chatSearchResults, chatSearchTab]);
 
+  // 添加成员:输入 @ 后按前缀建议联系人(对标写信 @ 下拉)
+  useEffect(() => {
+    if (!addMemberOpen) { setAddMemberSugs([]); return; }
+    const m = addMemberAddr.match(/@([^\s@]*)$/);
+    if (!m) { setAddMemberSugs([]); return; }
+    const term = m[1];
+    const timer = window.setTimeout(() => {
+      api.get<{ items: { email: string; name: string }[] }>(`/contacts/suggest?q=${encodeURIComponent(term)}`)
+        .then((r) => {
+          const existing = new Set(listMembers.map((x) => x.address.toLowerCase()));
+          setAddMemberSugs((r.items ?? []).filter((s) => !existing.has(s.email.toLowerCase())).slice(0, 8));
+        })
+        .catch(() => setAddMemberSugs([]));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [addMemberAddr, addMemberOpen, listMembers]);
+
   const viewLabel = useMemo(() => {
     if (view === "all") return t("contacts.account_all");
     if (view === "starred") return t("contacts.starred");
@@ -609,7 +654,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
         {/* 顶部: + 刷新 */}
         <div className="relative flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 px-3">
           <button onClick={() => setPlusMenu((v) => !v)} title={t("contacts.add")} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><Plus className="size-4" /></button>
-          <button onClick={() => { load(); loadGroups().then(loadMemberships); }} title={t("common.refresh")} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><RefreshCw className="size-3.5" /></button>
+          <button onClick={() => { load(); loadGroups().then(loadMemberships); void loadMailLists(); if (selList) void openListDetail(selList, true); toast(t("common.refreshed")); }} title={t("common.refresh")} className="rounded p-1 text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><RefreshCw className="size-3.5" /></button>
 
           {/* + 下拉菜单 */}
           {plusMenu && (
@@ -670,7 +715,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                       <button key={l.id} onClick={() => void openListDetail(l)}
                         className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
                           selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
-                        <GroupAvatar members={l.id === selListId ? listMembers : []} name={l.name || l.address} size={18} />
+                        <GroupAvatar members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
                         <span className="flex-1 truncate text-left">{l.note || l.nickname || l.name || l.address}</span>
                         {l.pinned && <Pin className="size-3 shrink-0 text-accent-400" />}
                         {l.mute && <BellOff className="size-3 shrink-0 text-ink-500" />}
@@ -796,8 +841,8 @@ export default function Contacts({ onCompose, onOpenMail }: {
                         ? (selList.nickname || userDisplayName || userEmail)
                         : (selList.show_nickname && member?.nickname ? member.nickname : (m.from_name || m.from));
                       return (
-                        <button key={m.id} onClick={() => m.id > 0 && onOpenMail?.(m.id)}
-                          className={cn("group flex max-w-[78%] items-end gap-2 text-left", mine ? "ml-auto flex-row-reverse" : "mr-auto")}
+                        <div key={m.id} onClick={() => m.id > 0 && onOpenMail?.(m.id)}
+                          className={cn("group flex max-w-[78%] cursor-pointer items-end gap-2 text-left", mine ? "ml-auto flex-row-reverse" : "mr-auto")}
                           title={m.id > 0 ? t("contacts.open_mail") : undefined}>
                           <Avatar name={sender} src={member?.avatar} size={30} />
                           <span className={cn("flex min-w-0 flex-col", mine ? "items-end" : "items-start")}>
@@ -811,7 +856,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                               {m.subject && m.subject !== t("contacts.chat_subject") && (
                                 <span className={cn("mb-1 block truncate text-[11px] font-medium", mine ? "text-on-accent" : "text-ink-300")}>{m.subject}</span>
                               )}
-                              <span className="block whitespace-pre-wrap break-words text-[13px] leading-5">{m.snippet || m.subject}</span>
+                              <span className="block whitespace-pre-wrap break-words text-[13px] leading-5">{renderLinkedText(m.snippet || m.subject, mine)}</span>
                               {m.files.length > 0 && (
                                 <span className="mt-2 flex flex-col gap-1 border-t border-current/20 pt-2">
                                   {m.files.map((name) => <span key={name} className="flex min-w-0 items-center gap-1.5 text-[11px]"><FileText className="size-3.5 shrink-0" /><span className="truncate">{name}</span></span>)}
@@ -819,7 +864,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                               )}
                             </span>
                           </span>
-                        </button>
+                        </div>
                       );
                     })}
                     <div ref={chatEndRef} />
@@ -1032,7 +1077,6 @@ export default function Contacts({ onCompose, onOpenMail }: {
                   {isListOwner ? t("contacts.announcement_empty_owner") : t("contacts.announcement_empty")}
                 </div>
               )}
-              {isListOwner && <label className="mt-2 flex items-center gap-2 text-[11px] text-ink-400"><Switch checked={!!selList.join_approval_required} onChange={async (v) => { try { await api.patch(`/mail-lists/${selList.id}`, { join_approval_required: v }); setMailLists((prev) => prev.map((x) => x.id === selList.id ? { ...x, join_approval_required: v } : x)); } catch (e) { fail(e); } }} />{t("contacts.join_approval")}</label>}
             </div>
 
             {/* 群成员网格(上方区域;显示昵称受「显示群成员昵称」开关控制) */}
@@ -1046,8 +1090,10 @@ export default function Contacts({ onCompose, onOpenMail }: {
                     const shown = selList.show_nickname && m.nickname ? m.nickname : m.address;
                     return (
                       <div key={m.id} className="group relative flex flex-col items-center gap-1 rounded-lg p-1.5 hover:bg-ink-850">
-                        <Avatar name={m.nickname || m.address} src={m.avatar} size={36} />
-                        <div className="w-full truncate text-center text-[10px] leading-tight text-ink-300" title={m.address}>{shown}</div>
+                        <button onClick={() => setMemberDetail(m)} className="flex w-full flex-col items-center gap-1 cursor-pointer" title={m.address}>
+                          <Avatar name={m.nickname || m.address} src={m.avatar} size={36} />
+                          <div className="w-full truncate text-center text-[10px] leading-tight text-ink-300">{shown}</div>
+                        </button>
                         {m.address === userEmail && (
                           <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-accent-500 text-[8px] font-bold text-on-accent">{t("contacts.me")}</span>
                         )}
@@ -1132,6 +1178,16 @@ export default function Contacts({ onCompose, onOpenMail }: {
               <GroupSwitch icon={<Users className="size-3.5" />}
                 label={t("contacts.show_member_nickname")} checked={!!selList.show_nickname}
                 onChange={(v) => void saveListSettings({ show_nickname: v })} />
+              {isListOwner && (
+                <GroupSwitch icon={<UserCheck className="size-3.5" />}
+                  label={t("contacts.join_approval")} checked={!!selList.join_approval_required}
+                  onChange={(v) => void (async () => {
+                    try {
+                      await api.patch(`/mail-lists/${selList.id}`, { join_approval_required: v });
+                      setMailLists((prev) => prev.map((x) => x.id === selList.id ? { ...x, join_approval_required: v } : x));
+                    } catch (e) { fail(e); }
+                  })()} />
+              )}
             </div>
 
             {/* 聊天记录与群聊管理 */}
@@ -1347,18 +1403,60 @@ export default function Contacts({ onCompose, onOpenMail }: {
             </div>
             {inviteMode === "link" ? <>
               <Button size="sm" onClick={() => void createInviteLink()}>{t("contacts.generate_link")}</Button>
-              {inviteUrl && <div className="mt-3 break-all rounded bg-ink-850 p-2 text-xs text-ink-300">{inviteUrl}<button className="ml-2 text-accent-400" onClick={() => void navigator.clipboard?.writeText(inviteUrl)}>{t("common.copy")}</button></div>}
+              {inviteUrl && <div className="mt-3 flex items-start gap-2 rounded bg-ink-850 p-2 text-xs text-ink-300"><span className="min-w-0 flex-1 break-all">{inviteUrl}</span><button className="shrink-0 rounded border border-ink-600 px-2 py-0.5 text-[10px] text-accent-400 hover:bg-ink-800 cursor-pointer" onClick={() => void copyText(inviteUrl)}>{t("common.copy")}</button></div>}
             </> : <>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.member_addr")}</label>
-              <Input value={addMemberAddr} onChange={(e) => setAddMemberAddr(e.target.value)} placeholder={t("contacts.group_addr_ph")}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addMember(); } }} className="text-xs" />
+              <div className="relative">
+                <Input value={addMemberAddr} onChange={(e) => setAddMemberAddr(e.target.value)} placeholder={t("contacts.member_addr_at_ph")}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addMember(); } }} className="text-xs" />
+                {addMemberSugs.length > 0 && (
+                  <div className="absolute left-0 top-full z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 py-1 shadow-lg">
+                    {addMemberSugs.map((sug) => (
+                      <button key={sug.email} onMouseDown={(e) => { e.preventDefault(); setAddMemberAddr(addMemberAddr.replace(/@[^\s@]*$/, sug.email)); setAddMemberSugs([]); }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-ink-800 cursor-pointer">
+                        <Avatar name={sug.name || sug.email} size={22} />
+                        <span className="min-w-0"><span className="block truncate text-ink-100">{sug.name || sug.email.split("@")[0]}</span><span className="block truncate text-[10px] text-ink-400">{sug.email}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="mt-1 text-[10px] text-ink-500">{t("contacts.add_member_hint")}</div>
             </div></>}
             <div className="mt-6 flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setAddMemberOpen(false)}>{t("common.cancel")}</Button>
               {inviteMode === "email" && <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 成员详情弹窗(点击群成员头像:信息 + 发送消息) ===== */}
+      {memberDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setMemberDetail(null)}>
+          <div className="w-[340px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-center justify-between">
+              <span className="text-[15px] font-semibold text-ink-100">{t("contacts.member_detail")}</span>
+              <button onClick={() => setMemberDetail(null)} className="rounded p-1 text-ink-400 hover:text-ink-100 cursor-pointer"><X className="size-4" /></button>
+            </div>
+            <div className="flex flex-col items-center gap-2 py-3">
+              <Avatar name={memberDetail.nickname || memberDetail.address} src={memberDetail.avatar} size={64} />
+              <div className="text-[15px] font-semibold text-ink-100">{memberDetail.nickname || memberDetail.address.split("@")[0]}</div>
+              <div className="text-xs text-ink-400">{memberDetail.address}</div>
+              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", memberDetail.role === "owner" ? "bg-accent-500/15 text-accent-400" : "bg-ink-800 text-ink-300")}>
+                {memberDetail.role === "owner" ? t("contacts.owner_role") : memberDetail.role === "admin" ? t("contacts.admin_role") : t("contacts.member_role")}
+              </span>
+            </div>
+            {onCompose && (
+              <div className="mt-3 flex justify-center border-t border-ink-800 pt-4">
+                <button onClick={() => { const addr = memberDetail.address; setMemberDetail(null); onCompose(addr); }}
+                  className="flex flex-col items-center gap-1 cursor-pointer">
+                  <span className="flex size-10 items-center justify-center rounded-full bg-accent-500 text-on-accent"><MessageSquare className="size-4" /></span>
+                  <span className="text-[10px] text-ink-300">{t("contacts.chat_send")}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1469,6 +1567,16 @@ export default function Contacts({ onCompose, onOpenMail }: {
       )}
     </div>
   );
+}
+
+// 聊天消息文本:将 http(s) 链接渲染为可点击外链(其余文本原样保留)
+function renderLinkedText(text: string, mine: boolean) {
+  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+)/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) => (i % 2 === 1) ? (
+    <a key={i} href={part} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+      className={cn("break-all underline underline-offset-2", mine ? "text-on-accent" : "text-accent-400")}>{part}</a>
+  ) : part);
 }
 
 function GroupAvatar({ members, name, size }: { members: MailListMember[]; name: string; size: number }) {
