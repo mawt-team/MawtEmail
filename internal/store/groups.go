@@ -421,6 +421,42 @@ func (s *Store) ListMailIDsByGroupAddr(ctx context.Context, userID int64, addr s
 	return out, rows.Err()
 }
 
+// ListMailsByGroupAddr 返回当前用户与邮件群相关的最近邮件，供群聊时间线展示。
+// 垃圾箱和草稿不属于有效聊天记录；结果按时间正序返回，便于前端直接渲染。
+func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr string, limit int) ([]MailMessage, error) {
+	if limit < 1 || limit > 100 {
+		limit = 100
+	}
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, user_id, folder, maildir_rel, message_id, in_reply_to, "references", subject, from_address, from_name,
+		       to_addresses, cc_addresses, date, size_bytes, is_read, answered, starred, pinned, important, priority,
+		       snooze_until, muted, body_text, html_body, note, created_at,
+		       receipt_requested, receipt_received, invite_uid, invite_organizer
+		FROM (
+			SELECT * FROM mail_messages
+			WHERE user_id = $1 AND NOT is_deleted AND folder NOT IN ('trash', 'drafts')
+			  AND (from_address ILIKE $2 OR to_addresses ILIKE $2 OR cc_addresses ILIKE $2)
+			ORDER BY date DESC
+			LIMIT $3
+		) recent
+		ORDER BY date ASC`, userID, "%"+addr+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []MailMessage{}
+	for rows.Next() {
+		m, err := scanMail(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // CountListMembers 返回邮件组有效成员数。
 func (s *Store) CountListMembers(ctx context.Context, listID int64) (int64, error) {
 	var n int64

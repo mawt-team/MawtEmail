@@ -449,6 +449,11 @@ export interface MailListSettings {
   hidden: boolean; // 删除群聊(本地隐藏)
 }
 
+// MailListMessagesResponse 是邮件群聊天时间线，items 按时间正序返回。
+export interface MailListMessagesResponse {
+  items: Mail[];
+}
+
 // MailListMention 是邮件群 @成员提醒(铃铛展示)。
 export interface MailListMention {
   id: number;

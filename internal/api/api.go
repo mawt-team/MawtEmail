@@ -356,6 +356,7 @@ func (s *Server) protectedRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/requests", s.handleListMailListRequests)
 	mux.HandleFunc("POST /api/v1/mail-lists/{id}/requests/{reqId}", s.handleReviewMailListRequest)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/members", s.handleListMyMailListMembers)
+	mux.HandleFunc("GET /api/v1/mail-lists/{id}/messages", s.handleListMyMailListMessages)
 	mux.HandleFunc("POST /api/v1/mail-lists/{id}/members", s.handleAddMyMailListMember)
 	mux.HandleFunc("DELETE /api/v1/mail-lists/{id}/members/{memberId}", s.handleRemoveMyMailListMember)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/settings", s.handleGetMyMailListSettings)

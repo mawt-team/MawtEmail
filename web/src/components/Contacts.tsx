@@ -5,9 +5,10 @@ import {
   Phone, Building, MessageSquare, UserPlus, UserCheck, UserX,
   AtSign, BellOff, BellRing, Megaphone, Pin, PinOff, PanelRightClose, PanelRightOpen,
   MessageCircle, Eraser,
+  Send,
 } from "lucide-react";
-import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings } from "@/api/client";
-import { Button, Input, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
+import { api, type Mail, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings, type MailListMessagesResponse } from "@/api/client";
+import { Button, Input, Textarea, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -49,7 +50,7 @@ function groupKey(c: Contact): string {
 
 // Contacts — 对标网易邮箱大师通讯录: 左分组树(邮件群) + 中列表 + 右详情面板
 // 邮件群详情对标微信群聊:可折叠面板/成员网格/群公告/备注/本群昵称/免打扰/置顶/清空与删除群聊
-export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
+export default function Contacts({ onCompose, onOpenMail }: {
   onCompose?: (email: string) => void;
   onCorrespondence?: (email: string) => void; // 查找聊天记录:跳转邮件模块往来视图
   onOpenMail?: (mailId: number) => void; // 打开指定邮件(往来邮件弹窗条目点击)
@@ -111,6 +112,13 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
   const [noteEdit, setNoteEdit] = useState<{ note: string; nickname: string } | null>(null);      // 备注+本群昵称
   const [addMemberOpen, setAddMemberOpen] = useState(false);      // 添加成员弹窗
   const [addMemberAddr, setAddMemberAddr] = useState("");
+  // ---- 群聊时间线 ----
+  const [chatMails, setChatMails] = useState<Mail[]>([]);
+  const [chatText, setChatText] = useState("");
+  const [chatSearch, setChatSearch] = useState("");
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   // 加载与某联系人的往来邮件
   const loadCorrespondence = useCallback(async (contactEmail: string) => {
@@ -182,17 +190,22 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
     setPanelOpen(false);
     setListBusy(true);
     try {
-      const [ms, rs] = await Promise.all([
+      const [ms, rs, history] = await Promise.all([
         api.get<MailListMember[]>(`/mail-lists/${l.id}/members`),
         l.owner_id === meId
           ? api.get<MailListJoinRequest[]>(`/mail-lists/${l.id}/requests`).catch(() => [])
           : Promise.resolve([] as MailListJoinRequest[]),
+        api.get<MailListMessagesResponse>(`/mail-lists/${l.id}/messages`).catch(() => ({ items: [] })),
       ]);
       setListMembers(ms ?? []);
       setListRequests(rs ?? []);
+      setChatMails(history.items ?? []);
+      setChatSearch("");
+      setChatSearchOpen(false);
     } catch {
       setListMembers([]);
       setListRequests([]);
+      setChatMails([]);
     }
     setListBusy(false);
   }, []);
@@ -304,8 +317,33 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
     if (selListId === null) return;
     try {
       const r = await api.post<{ cleared: number }>(`/mail-lists/${selListId}/clear`, {});
+      setChatMails([]);
       toast(t("contacts.chat_cleared").replace("{n}", String(r.cleared ?? 0)));
     } catch (e) { fail(e); }
+  }
+
+  async function sendChatMessage() {
+    const text = chatText.trim();
+    const list = mailLists.find((l) => l.id === selListId);
+    if (!text || !list || chatSending) return;
+    setChatSending(true);
+    try {
+      const form = new FormData();
+      form.append("to", list.address);
+      form.append("subject", t("contacts.chat_subject"));
+      form.append("body", text);
+      await api.postForm<{ status: string }>("/send", form);
+      const now = Math.floor(Date.now() / 1000);
+      setChatMails((prev) => [...prev, {
+        id: -Date.now(), folder: "sent", subject: t("contacts.chat_subject"),
+        from: userEmail, from_name: userDisplayName, to: list.address, date: now,
+        size: text.length, is_read: true, starred: false, pinned: false,
+        important: false, muted: false, snippet: text, message_id: "",
+        thread_id: 0, thread_size: 1,
+      }]);
+      setChatText("");
+    } catch (e) { fail(e); }
+    finally { setChatSending(false); }
   }
 
   // 删除群聊:成员=退出群+清空记录;群主=解散群+清空记录
@@ -335,6 +373,10 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
       setSelId(items[0].id);
     }
   }, [items, selId, selListId]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ block: "end" });
+  }, [chatMails, selListId]);
 
   // 切换到具体分组时自动展开左侧邮件群
   useEffect(() => {
@@ -615,6 +657,23 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
                 {t("contacts.member_count").replace("{n}", String(listMembers.length))}
               </span>
               <div className="flex-1" />
+              {chatSearchOpen && (
+                <div className="relative w-48">
+                  <Search className="absolute left-2 top-1/2 size-3 -translate-y-1/2 text-ink-400" />
+                  <Input autoFocus value={chatSearch} onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder={t("contacts.search_history")} className="h-7 py-1 pl-7 pr-7 text-[11px]" />
+                  <button onClick={() => { setChatSearch(""); setChatSearchOpen(false); }} title={t("common.close")}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-100 cursor-pointer">
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
+              {!chatSearchOpen && (
+                <button onClick={() => setChatSearchOpen(true)} title={t("contacts.search_history")}
+                  className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
+                  <Search className="size-3.5" />
+                </button>
+              )}
               {listBusy && <span className="text-[11px] text-ink-500">{t("common.loading")}</span>}
             </div>
           </>
@@ -660,33 +719,69 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
         )}
 
         {selList ? (
-          <div className="relative flex min-h-0 flex-1">
-            <div className="flex-1 overflow-y-auto p-5">
+          <div className="relative flex min-h-0 flex-1 flex-col bg-ink-950">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {listBusy ? (
                 <div className="flex h-full items-center justify-center text-xs text-ink-500">{t("common.loading")}</div>
-              ) : listMembers.length === 0 ? (
-                <EmptyState icon={<Users className="size-10" />} title={t("contacts.members_empty")} />
-              ) : (
-                <div className="space-y-1">
-                  {listMembers.map((m) => (
-                    <div key={m.id} className="group flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-900 px-4 py-2.5 transition-colors hover:bg-ink-850">
-                      <Avatar name={m.address} size={32} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium text-ink-100">{m.address}</div>
-                      </div>
-                      {m.address === userEmail && (
-                        <span className="shrink-0 rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-ink-300">{t("contacts.member_role")}</span>
-                      )}
-                      {onCompose && (
-                        <button onClick={() => onCompose(m.address)} title={t("contacts.compose")}
-                          className="rounded p-1 text-ink-400 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink-100 cursor-pointer">
-                          <MailIcon className="size-3.5" />
+              ) : (() => {
+                const term = chatSearch.trim().toLowerCase();
+                const visibleMails = term ? chatMails.filter((m) =>
+                  [m.from_name, m.from, m.subject, m.snippet].some((v) => v?.toLowerCase().includes(term))) : chatMails;
+                if (visibleMails.length === 0) {
+                  return <EmptyState icon={<MessageCircle className="size-10" />}
+                    title={term ? t("contacts.chat_no_results") : t("contacts.chat_empty")} />;
+                }
+                return (
+                  <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+                    {visibleMails.map((m) => {
+                      const mine = m.from.toLowerCase() === userEmail.toLowerCase();
+                      const member = listMembers.find((x) => x.address.toLowerCase() === m.from.toLowerCase());
+                      const sender = mine
+                        ? (selList.nickname || userDisplayName || userEmail)
+                        : (selList.show_nickname && member?.nickname ? member.nickname : (m.from_name || m.from));
+                      return (
+                        <button key={m.id} onClick={() => m.id > 0 && onOpenMail?.(m.id)}
+                          className={cn("group flex max-w-[78%] items-end gap-2 text-left", mine ? "ml-auto flex-row-reverse" : "mr-auto")}
+                          title={m.id > 0 ? t("contacts.open_mail") : undefined}>
+                          <Avatar name={sender} size={30} />
+                          <span className={cn("flex min-w-0 flex-col", mine ? "items-end" : "items-start")}>
+                            <span className="mb-1 flex max-w-full items-center gap-2 px-1 text-[10px] text-ink-500">
+                              <span className="truncate">{sender}</span>
+                              <span className="shrink-0">{new Date(m.date * 1000).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                            </span>
+                            <span className={cn("max-w-full rounded-lg border px-3 py-2", mine
+                              ? "border-accent-500 bg-accent-500 text-on-accent"
+                              : "border-ink-700 bg-ink-900 text-ink-100 group-hover:bg-ink-850")}>
+                              {m.subject && m.subject !== t("contacts.chat_subject") && (
+                                <span className={cn("mb-1 block truncate text-[11px] font-medium", mine ? "text-on-accent" : "text-ink-300")}>{m.subject}</span>
+                              )}
+                              <span className="block whitespace-pre-wrap break-words text-[13px] leading-5">{m.snippet || m.subject}</span>
+                            </span>
+                          </span>
                         </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+                      );
+                    })}
+                    <div ref={chatEndRef} />
+                  </div>
+                );
+              })()}
+            </div>
+            <div className="shrink-0 border-t border-ink-700 bg-ink-900 p-3">
+              <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+                <Textarea value={chatText} onChange={(e) => setChatText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void sendChatMessage();
+                    }
+                  }}
+                  rows={2} maxLength={10000} placeholder={t("contacts.chat_placeholder")}
+                  className="min-h-16 max-h-32 flex-1 resize-none text-[13px]" />
+                <Button size="sm" onClick={() => void sendChatMessage()} disabled={!chatText.trim() || chatSending}
+                  title={t("contacts.chat_send")} aria-label={t("contacts.chat_send")} className="size-9 shrink-0 p-0">
+                  <Send className="size-4" />
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
@@ -919,7 +1014,7 @@ export default function Contacts({ onCompose, onCorrespondence, onOpenMail }: {
                 value={selList.nickname || t("contacts.nickname_placeholder")}
                 onClick={() => setNoteEdit({ note: selList.note ?? "", nickname: selList.nickname ?? "" })} />
               <GroupRow icon={<Search className="size-3.5" />} label={t("contacts.search_history")}
-                onClick={() => { setSelListId(null); onCorrespondence?.(selList.address); }} />
+                onClick={() => setChatSearchOpen(true)} />
               <GroupSwitch icon={selList.mute ? <BellOff className="size-3.5" /> : <BellRing className="size-3.5" />}
                 label={t("contacts.mute")} checked={!!selList.mute}
                 onChange={(v) => void saveListSettings({ mute: v })} />

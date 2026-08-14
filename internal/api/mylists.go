@@ -255,6 +255,44 @@ func (s *Server) handleListMyMailListMembers(w http.ResponseWriter, r *http.Requ
 	writeList(w, ms)
 }
 
+// handleListMyMailListMessages 返回当前用户可见的群邮件，作为群聊时间线。
+func (s *Server) handleListMyMailListMessages(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	if l.OwnerID != uid {
+		email, emailErr := s.store.GetUserEmail(r.Context(), uid)
+		if emailErr != nil || !s.isListMember(r, l.ID, email) {
+			writeErr(w, http.StatusForbidden, "仅群成员可查看")
+			return
+		}
+	}
+	items, err := s.store.ListMailsByGroupAddr(r.Context(), uid, l.Address, 100)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询聊天记录失败")
+		return
+	}
+	views := s.toListView(items, s.threadInfo(r, items))
+	for i := range views {
+		body := []rune(strings.TrimSpace(items[i].BodyText))
+		if len(body) > 10000 {
+			body = append(body[:10000], '…')
+		}
+		views[i].Snippet = string(body)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": views,
+	})
+}
+
 func (s *Server) isListMember(r *http.Request, listID int64, email string) bool {
 	if email == "" {
 		return false
