@@ -15,19 +15,19 @@ type MailList struct {
 	ID           int64     `json:"id"`
 	DomainID     int64     `json:"domain_id"`
 	Address      string    `json:"address"`
-	OwnerID      int64     `json:"owner_id"`      // 群主(users.id;0=管理员创建)
-	Name         string    `json:"name"`          // 群显示名(缺省取地址 local part)
-	Announcement string    `json:"announcement"`  // 群公告(群主维护)
-	MemberCount  int64     `json:"member_count"`  // 有效成员数(仅列表查询填充)
+	OwnerID      int64     `json:"owner_id"`     // 群主(users.id;0=管理员创建)
+	Name         string    `json:"name"`         // 群显示名(缺省取地址 local part)
+	Announcement string    `json:"announcement"` // 群公告(群主维护)
+	MemberCount  int64     `json:"member_count"` // 有效成员数(仅列表查询填充)
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
 	// 以下为当前用户的本群个性化设置(仅 ListMyMailLists 填充)
-	Note         string `json:"note"`           // 群聊备注(仅自己可见)
-	Nickname     string `json:"nickname"`       // 我在本群的昵称
-	Mute         bool   `json:"mute"`           // 消息免打扰
-	Pinned       bool   `json:"pinned"`         // 置顶聊天
-	ShowNickname bool   `json:"show_nickname"`  // 显示群成员昵称
-	Hidden       bool   `json:"hidden"`         // 删除群聊(本地隐藏)
+	Note         string `json:"note"`          // 群聊备注(仅自己可见)
+	Nickname     string `json:"nickname"`      // 我在本群的昵称
+	Mute         bool   `json:"mute"`          // 消息免打扰
+	Pinned       bool   `json:"pinned"`        // 置顶聊天
+	ShowNickname bool   `json:"show_nickname"` // 显示群成员昵称
+	Hidden       bool   `json:"hidden"`        // 删除群聊(本地隐藏)
 }
 
 // ListMember 是邮件组的一个成员。
@@ -36,6 +36,7 @@ type ListMember struct {
 	ListID   int64  `json:"list_id"`
 	Address  string `json:"address"`
 	Nickname string `json:"nickname"` // 成员在群内的昵称(未设置时为空,前端回退显示地址)
+	Avatar   string `json:"avatar"`   // 本地成员头像(data URL;外部成员为空)
 }
 
 // ListSettings 是当前用户对某个邮件群的个性化设置(对标微信群聊设置)。
@@ -182,13 +183,51 @@ func (s *Store) DeleteMailList(ctx context.Context, actor, id int64) error {
 	return tx.Commit(ctx)
 }
 
-// AddListMember 向邮件组添加成员(同组同地址幂等)。actor 为操作人。
+// AddListMember 向邮件组添加成员(同组同地址幂等),并原子校验群主账户的成员上限。
 func (s *Store) AddListMember(ctx context.Context, actor, listID int64, address string) error {
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address == "" {
 		return fmt.Errorf("成员地址不能为空")
 	}
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := addListMemberTx(ctx, tx, actor, listID, address); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func addListMemberTx(ctx context.Context, tx pgx.Tx, actor, listID int64, address string) error {
+	var ownerID int64
+	if err := tx.QueryRow(ctx, `SELECT owner_id FROM mail_lists WHERE id = $1 AND NOT is_deleted FOR UPDATE`, listID).Scan(&ownerID); err != nil {
+		return translateErr(err)
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mail_list_members WHERE list_id = $1 AND address = $2 AND NOT is_deleted)`, listID, address).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	limit := 100
+	if ownerID > 0 {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(max_mail_list_members, 100) FROM users WHERE id = $1 AND NOT is_deleted`, ownerID).Scan(&limit); err != nil {
+			return translateErr(err)
+		}
+	}
+	if limit > 0 {
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM mail_list_members WHERE list_id = $1 AND NOT is_deleted`, listID).Scan(&count); err != nil {
+			return err
+		}
+		if count >= limit {
+			return ErrMailListMemberLimit
+		}
+	}
+	_, err := tx.Exec(ctx, `
 		INSERT INTO mail_list_members (list_id, address, created_by, updated_by)
 		VALUES ($1, $2, $3, $3)
 		ON CONFLICT (list_id, address) WHERE NOT is_deleted DO NOTHING`, listID, address, actor)
@@ -229,11 +268,13 @@ func (s *Store) GetListMemberByID(ctx context.Context, id int64) (*ListMember, e
 func (s *Store) ListListMembers(ctx context.Context, listID int64) ([]ListMember, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.list_id, m.address,
-		       COALESCE(s.nickname, '') AS nickname
+		       COALESCE(s.nickname, '') AS nickname,
+		       COALESCE(p.avatar, '') AS avatar
 		FROM mail_list_members m
 		LEFT JOIN users u ON NOT u.is_deleted
 		       AND m.address = u.local_part || '@' || (SELECT d.name FROM domains d WHERE d.id = u.domain_id AND NOT d.is_deleted)
 		LEFT JOIN mail_list_settings s ON s.list_id = m.list_id AND s.user_id = u.id AND NOT s.is_deleted
+		LEFT JOIN user_prefs p ON p.user_id = u.id AND NOT p.is_deleted
 		WHERE m.list_id = $1 AND NOT m.is_deleted
 		ORDER BY m.address`, listID)
 	if err != nil {
@@ -244,7 +285,7 @@ func (s *Store) ListListMembers(ctx context.Context, listID int64) ([]ListMember
 	out := []ListMember{} // 空结果返回空数组而非 null
 	for rows.Next() {
 		var m ListMember
-		if err := rows.Scan(&m.ID, &m.ListID, &m.Address, &m.Nickname); err != nil {
+		if err := rows.Scan(&m.ID, &m.ListID, &m.Address, &m.Nickname, &m.Avatar); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -423,11 +464,12 @@ func (s *Store) ListMailIDsByGroupAddr(ctx context.Context, userID int64, addr s
 
 // ListMailsByGroupAddr 返回当前用户与邮件群相关的最近邮件，供群聊时间线展示。
 // 垃圾箱和草稿不属于有效聊天记录；结果按时间正序返回，便于前端直接渲染。
-func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr string, limit int) ([]MailMessage, error) {
+func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr, query string, limit int) ([]MailMessage, error) {
 	if limit < 1 || limit > 100 {
 		limit = 100
 	}
 	addr = strings.ToLower(strings.TrimSpace(addr))
+	query = strings.TrimSpace(query)
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, folder, maildir_rel, message_id, in_reply_to, "references", subject, from_address, from_name,
 		       to_addresses, cc_addresses, date, size_bytes, is_read, answered, starred, pinned, important, priority,
@@ -437,10 +479,11 @@ func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr str
 			SELECT * FROM mail_messages
 			WHERE user_id = $1 AND NOT is_deleted AND folder NOT IN ('trash', 'drafts')
 			  AND (from_address ILIKE $2 OR to_addresses ILIKE $2 OR cc_addresses ILIKE $2)
+			  AND ($3 = '' OR from_address ILIKE $4 OR from_name ILIKE $4 OR subject ILIKE $4 OR body_text ILIKE $4 OR attachment_names ILIKE $4)
 			ORDER BY date DESC
-			LIMIT $3
+			LIMIT $5
 		) recent
-		ORDER BY date ASC`, userID, "%"+addr+"%", limit)
+		ORDER BY date ASC`, userID, "%"+addr+"%", query, "%"+query+"%", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -453,6 +496,34 @@ func (s *Store) ListMailsByGroupAddr(ctx context.Context, userID int64, addr str
 			return nil, err
 		}
 		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListMailAttachmentNames 批量返回群消息附件文件名(| 分隔索引拆为数组)。
+func (s *Store) ListMailAttachmentNames(ctx context.Context, userID int64, ids []int64) (map[int64][]string, error) {
+	out := make(map[int64][]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, attachment_names FROM mail_messages
+		WHERE user_id = $1 AND id = ANY($2) AND NOT is_deleted`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var names string
+		if err := rows.Scan(&id, &names); err != nil {
+			return nil, err
+		}
+		for _, name := range strings.Split(names, "|") {
+			if name = strings.TrimSpace(name); name != "" {
+				out[id] = append(out[id], name)
+			}
+		}
 	}
 	return out, rows.Err()
 }
@@ -490,13 +561,13 @@ func (s *Store) CreateJoinRequest(ctx context.Context, actor, userID, listID int
 	return j, nil
 }
 
-// ListJoinRequests 返回邮件组的加入申请(群主管理用,待审在前)。
+// ListJoinRequests 仅返回待审批申请；已处理记录保留审计但不再堆积于群详情。
 func (s *Store) ListJoinRequests(ctx context.Context, listID int64) ([]JoinRequest, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, list_id, user_id, email, name, reason, status, reviewed_by, reviewed_at, created_at
 		FROM mail_list_join_requests
-		WHERE list_id = $1 AND NOT is_deleted
-		ORDER BY (status = 'pending') DESC, created_at DESC`, listID)
+		WHERE list_id = $1 AND status = 'pending' AND NOT is_deleted
+		ORDER BY created_at DESC`, listID)
 	if err != nil {
 		return nil, err
 	}
@@ -537,12 +608,8 @@ func (s *Store) ReviewJoinRequest(ctx context.Context, actor, reqID int64, appro
 	status := "rejected"
 	if approve {
 		status = "approved"
-		// 批准即加入成员(幂等;成员地址为申请人填写的邮箱,可为外部地址)
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO mail_list_members (list_id, address, created_by, updated_by)
-			VALUES ($1, $2, $3, $3)
-			ON CONFLICT (list_id, address) WHERE NOT is_deleted DO NOTHING`,
-			j.ListID, j.Email, actor); err != nil {
+		// 批准即加入成员；复用原子成员上限校验。
+		if err := addListMemberTx(ctx, tx, actor, j.ListID, strings.ToLower(strings.TrimSpace(j.Email))); err != nil {
 			return err
 		}
 	}

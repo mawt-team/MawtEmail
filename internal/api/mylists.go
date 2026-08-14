@@ -220,6 +220,10 @@ func (s *Server) handleReviewMailListRequest(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusConflict, "该申请已审批")
 		return
 	}
+	if errors.Is(err, store.ErrMailListMemberLimit) {
+		writeErr(w, http.StatusConflict, "邮件群成员已达账户设置上限")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "审批失败")
 		return
@@ -255,7 +259,12 @@ func (s *Server) handleListMyMailListMembers(w http.ResponseWriter, r *http.Requ
 	writeList(w, ms)
 }
 
-// handleListMyMailListMessages 返回当前用户可见的群邮件，作为群聊时间线。
+type mailListMessageView struct {
+	mailListView
+	Files []string `json:"files"`
+}
+
+// handleListMyMailListMessages 返回当前用户可见的群邮件，作为群聊时间线；q 可检索全部历史。
 func (s *Server) handleListMyMailListMessages(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -275,18 +284,29 @@ func (s *Server) handleListMyMailListMessages(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	items, err := s.store.ListMailsByGroupAddr(r.Context(), uid, l.Address, 100)
+	items, err := s.store.ListMailsByGroupAddr(r.Context(), uid, l.Address, r.URL.Query().Get("q"), 100)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询聊天记录失败")
 		return
 	}
-	views := s.toListView(items, s.threadInfo(r, items))
-	for i := range views {
+	baseViews := s.toListView(items, s.threadInfo(r, items))
+	ids := make([]int64, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+	}
+	filesByMail, _ := s.store.ListMailAttachmentNames(r.Context(), uid, ids)
+	views := make([]mailListMessageView, len(items))
+	for i := range baseViews {
 		body := []rune(strings.TrimSpace(items[i].BodyText))
 		if len(body) > 10000 {
 			body = append(body[:10000], '…')
 		}
-		views[i].Snippet = string(body)
+		baseViews[i].Snippet = string(body)
+		files := filesByMail[items[i].ID]
+		if files == nil {
+			files = []string{}
+		}
+		views[i] = mailListMessageView{mailListView: baseViews[i], Files: files}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items": views,
@@ -451,6 +471,10 @@ func (s *Server) handleAddMyMailListMember(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := s.store.AddListMember(r.Context(), uid, id, req.Address); err != nil {
+		if errors.Is(err, store.ErrMailListMemberLimit) {
+			writeErr(w, http.StatusConflict, "邮件群成员已达账户设置上限")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "添加成员失败")
 		return
 	}

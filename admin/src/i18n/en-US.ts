@@ -543,6 +543,8 @@ export const enUS: Record<string, string> = {
   "limits.max_filter_rules": "Filter rules (count)",
   "limits.max_aggregate_rules": "Aggregate rules (count)",
   "limits.max_contact_groups": "Contact groups (count)",
+  "limits.max_mail_list_members": "Members per mail group",
+  "limits.hint_default_100": "Leave blank for the default of 100; 0 means unlimited",
   "limits.max_mail_templates": "Mail templates (count)",
   "limits.max_notes": "Mail notes (count)",
   "limits.max_devices": "Login devices (count)",

@@ -259,21 +259,22 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		QuotaBytes  int64  `json:"quota_bytes"`
 		IsAdmin     bool   `json:"is_admin"`
 		// 账户级额度(可选,不传则 NULL=跟随系统默认)
-		MaxMails             *int   `json:"max_mails"`
-		CloudMaxFileBytes    *int64 `json:"cloud_max_file_bytes"`
-		MaxGroupRecipients   *int   `json:"max_group_recipients"`
-		CloudRetainDays      *int   `json:"cloud_retain_days"`
-		CloudQuotaBytes      *int64 `json:"cloud_quota_bytes"`
-		CloudTTLDays         *int   `json:"cloud_ttl_days"`
-		MaxFilterRules       *int   `json:"max_filter_rules"`
-		MaxAggregateRules    *int   `json:"max_aggregate_rules"`
-		MaxContactGroups     *int   `json:"max_contact_groups"`
-		MaxMailTemplates     *int   `json:"max_mail_templates"`
-		MaxDevices           *int   `json:"max_devices"`
-		MaxExternalAccounts  *int   `json:"max_external_accounts"`
-		MaxNotes             *int   `json:"max_notes"`
-		MailRecoveryDays     *int   `json:"mail_recovery_days"`
-		TrashRetentionDays   *int   `json:"trash_retention_days"`
+		MaxMails            *int   `json:"max_mails"`
+		CloudMaxFileBytes   *int64 `json:"cloud_max_file_bytes"`
+		MaxGroupRecipients  *int   `json:"max_group_recipients"`
+		CloudRetainDays     *int   `json:"cloud_retain_days"`
+		CloudQuotaBytes     *int64 `json:"cloud_quota_bytes"`
+		CloudTTLDays        *int   `json:"cloud_ttl_days"`
+		MaxFilterRules      *int   `json:"max_filter_rules"`
+		MaxAggregateRules   *int   `json:"max_aggregate_rules"`
+		MaxContactGroups    *int   `json:"max_contact_groups"`
+		MaxMailListMembers  *int   `json:"max_mail_list_members"`
+		MaxMailTemplates    *int   `json:"max_mail_templates"`
+		MaxDevices          *int   `json:"max_devices"`
+		MaxExternalAccounts *int   `json:"max_external_accounts"`
+		MaxNotes            *int   `json:"max_notes"`
+		MailRecoveryDays    *int   `json:"mail_recovery_days"`
+		TrashRetentionDays  *int   `json:"trash_retention_days"`
 	}
 	if err := decodeJSON(r, &req); err != nil || req.LocalPart == "" || req.Password == "" {
 		writeErr(w, http.StatusBadRequest, "请提供用户名和密码")
@@ -314,13 +315,13 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		quota = 0
 	}
 	u, err := s.store.CreateUser(r.Context(), currentUserID(r), &domain.User{
-		DomainID:    req.DomainID,
-		LocalPart:   req.LocalPart,
+		DomainID:     req.DomainID,
+		LocalPart:    req.LocalPart,
 		PasswordHash: hash,
-		DisplayName: displayName,
-		QuotaBytes:  quota,
-		IsAdmin:     req.IsAdmin,
-		IsActive:    true,
+		DisplayName:  displayName,
+		QuotaBytes:   quota,
+		IsAdmin:      req.IsAdmin,
+		IsActive:     true,
 	})
 	if err == store.ErrConflict {
 		writeErr(w, http.StatusConflict, "用户已存在")
@@ -368,6 +369,9 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	if req.MaxContactGroups != nil {
 		limits["max_contact_groups"] = *req.MaxContactGroups
 	}
+	if req.MaxMailListMembers != nil {
+		limits["max_mail_list_members"] = *req.MaxMailListMembers
+	}
 	if req.MaxMailTemplates != nil {
 		limits["max_mail_templates"] = *req.MaxMailTemplates
 	}
@@ -401,26 +405,27 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		QuotaBytes           *int64  `json:"quota_bytes"`
-		IsActive             *bool   `json:"is_active"`
-		Password             *string `json:"password"`
-		IsAdmin              *bool   `json:"is_admin"`
-		DisplayName          *string `json:"display_name"`
-		MaxMails             *int    `json:"max_mails"`
-		CloudMaxFileBytes    *int64  `json:"cloud_max_file_bytes"`
-		MaxGroupRecipients   *int    `json:"max_group_recipients"`
-		CloudRetainDays      *int    `json:"cloud_retain_days"`
-		CloudQuotaBytes      *int64  `json:"cloud_quota_bytes"`
-		CloudTTLDays         *int    `json:"cloud_ttl_days"`
-		MaxFilterRules       *int    `json:"max_filter_rules"`
-		MaxAggregateRules    *int    `json:"max_aggregate_rules"`
-		MaxContactGroups     *int    `json:"max_contact_groups"`
-		MaxMailTemplates     *int    `json:"max_mail_templates"`
-		MaxDevices           *int    `json:"max_devices"`
-		MaxExternalAccounts  *int    `json:"max_external_accounts"`
-		MaxNotes             *int    `json:"max_notes"`
-		MailRecoveryDays     *int    `json:"mail_recovery_days"`
-		TrashRetentionDays   *int    `json:"trash_retention_days"`
+		QuotaBytes          *int64  `json:"quota_bytes"`
+		IsActive            *bool   `json:"is_active"`
+		Password            *string `json:"password"`
+		IsAdmin             *bool   `json:"is_admin"`
+		DisplayName         *string `json:"display_name"`
+		MaxMails            *int    `json:"max_mails"`
+		CloudMaxFileBytes   *int64  `json:"cloud_max_file_bytes"`
+		MaxGroupRecipients  *int    `json:"max_group_recipients"`
+		CloudRetainDays     *int    `json:"cloud_retain_days"`
+		CloudQuotaBytes     *int64  `json:"cloud_quota_bytes"`
+		CloudTTLDays        *int    `json:"cloud_ttl_days"`
+		MaxFilterRules      *int    `json:"max_filter_rules"`
+		MaxAggregateRules   *int    `json:"max_aggregate_rules"`
+		MaxContactGroups    *int    `json:"max_contact_groups"`
+		MaxMailListMembers  *int    `json:"max_mail_list_members"`
+		MaxMailTemplates    *int    `json:"max_mail_templates"`
+		MaxDevices          *int    `json:"max_devices"`
+		MaxExternalAccounts *int    `json:"max_external_accounts"`
+		MaxNotes            *int    `json:"max_notes"`
+		MailRecoveryDays    *int    `json:"mail_recovery_days"`
+		TrashRetentionDays  *int    `json:"trash_retention_days"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
@@ -500,6 +505,9 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MaxContactGroups != nil {
 		limits["max_contact_groups"] = *req.MaxContactGroups
+	}
+	if req.MaxMailListMembers != nil {
+		limits["max_mail_list_members"] = *req.MaxMailListMembers
 	}
 	if req.MaxMailTemplates != nil {
 		limits["max_mail_templates"] = *req.MaxMailTemplates

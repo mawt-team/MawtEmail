@@ -9,7 +9,7 @@ interface Domain { id: number; name: string; is_primary: boolean }
 interface User { id: number; local_part: string; display_name: string; quota_bytes: number; used_bytes: number; is_admin: boolean; is_active: boolean; status: string; trusted_email: string; totp_enabled: boolean; domain_id: number; roles?: { code: string; name: string }[];
   max_mails?: number | null; cloud_max_file_bytes?: number | null; max_group_recipients?: number | null;
   cloud_retain_days?: number | null; cloud_quota_bytes?: number | null; cloud_ttl_days?: number | null;
-  max_filter_rules?: number | null; max_aggregate_rules?: number | null; max_contact_groups?: number | null;
+  max_filter_rules?: number | null; max_aggregate_rules?: number | null; max_contact_groups?: number | null; max_mail_list_members?: number | null;
   max_mail_templates?: number | null; max_devices?: number | null; max_external_accounts?: number | null;
   max_notes?: number | null; mail_recovery_days?: number | null; trash_retention_days?: number | null;
 }
@@ -50,7 +50,7 @@ export default function DomainsUsers() {
   const [newDomain, setNewDomain] = useState("");
   // 新用户表单:用户名/密码/配额(数值+单位;留空则用系统默认)
   // 额度字段键列表
-  const limitKeys = ["max_mails","cloud_max_file_bytes","max_group_recipients","cloud_retain_days","cloud_quota_bytes","cloud_ttl_days","max_filter_rules","max_aggregate_rules","max_contact_groups","max_mail_templates","max_devices","max_external_accounts","max_notes","mail_recovery_days","trash_retention_days"] as const;
+  const limitKeys = ["max_mails","cloud_max_file_bytes","max_group_recipients","cloud_retain_days","cloud_quota_bytes","cloud_ttl_days","max_filter_rules","max_aggregate_rules","max_contact_groups","max_mail_list_members","max_mail_templates","max_devices","max_external_accounts","max_notes","mail_recovery_days","trash_retention_days"] as const;
   type LimitKey = typeof limitKeys[number];
   const [limits, setLimits] = useState<Record<LimitKey, string>>({} as Record<LimitKey, string>);
   const [origLimits, setOrigLimits] = useState<Record<LimitKey, string>>({} as Record<LimitKey, string>);
@@ -701,6 +701,9 @@ export default function DomainsUsers() {
                   </FieldRow>
                   <FieldRow label={t("limits.max_contact_groups")} hint={t("limits.hint_null_zero")}>
                     <Input type="number" min="0" placeholder={t("limits.ph_default")} value={limits.max_contact_groups ?? ""} onChange={(e) => setLimits({ ...limits, max_contact_groups: e.target.value })} disabled={!canWriteUsers} />
+                  </FieldRow>
+                  <FieldRow label={t("limits.max_mail_list_members")} hint={t("limits.hint_default_100")}>
+                    <Input type="number" min="0" placeholder="100" value={limits.max_mail_list_members ?? ""} onChange={(e) => setLimits({ ...limits, max_mail_list_members: e.target.value })} disabled={!canWriteUsers} />
                   </FieldRow>
                   <FieldRow label={t("limits.max_mail_templates")} hint={t("limits.hint_null_zero")}>
                     <Input type="number" min="0" placeholder={t("limits.ph_default")} value={limits.max_mail_templates ?? ""} onChange={(e) => setLimits({ ...limits, max_mail_templates: e.target.value })} disabled={!canWriteUsers} />

@@ -543,6 +543,8 @@ export const zhCN: Record<string, string> = {
   "limits.max_filter_rules": "来信分类规则（条）",
   "limits.max_aggregate_rules": "聚合规则（条）",
   "limits.max_contact_groups": "邮件群（个）",
+  "limits.max_mail_list_members": "每个邮件群成员上限（人）",
+  "limits.hint_default_100": "留空使用默认值 100；0 表示不限",
   "limits.max_mail_templates": "邮件模版（个）",
   "limits.max_notes": "邮件备注（篇）",
   "limits.max_devices": "登录设备数量（个）",

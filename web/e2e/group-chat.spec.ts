@@ -8,7 +8,9 @@ const user = {
   trusted_email_required: false,
 };
 
-test("邮件群展示聊天记录并可从底部输入框发送", async ({ page }) => {
+test("邮件群支持群头像、@成员、附件与独立聊天记录搜索", async ({ page }) => {
+  let sentBody = "";
+  let requestPending = true;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -31,16 +33,26 @@ test("邮件群展示聊天记录并可从底部输入框发送", async ({ page 
       note: "", nickname: "", mute: false, pinned: false, show_nickname: true,
     }]);
     if (path === "/api/v1/mail-lists/7/members") return json([
-      { id: 1, list_id: 7, address: "alice@example.com", nickname: "Alice" },
-      { id: 2, list_id: 7, address: "bob@example.com", nickname: "Bob" },
-      { id: 3, list_id: 7, address: "carol@example.com", nickname: "Carol" },
+      { id: 1, list_id: 7, address: "alice@example.com", nickname: "Alice", avatar: "" },
+      { id: 2, list_id: 7, address: "bob@example.com", nickname: "Bob", avatar: "" },
+      { id: 3, list_id: 7, address: "carol@example.com", nickname: "Carol", avatar: "" },
     ]);
-    if (path === "/api/v1/mail-lists/7/requests") return json([]);
+    if (path === "/api/v1/mail-lists/7/requests") return json(requestPending ? [{
+      id: 9, list_id: 7, user_id: 4, email: "dave@example.com", name: "Dave", reason: "Family",
+      status: "pending", reviewed_by: 0, reviewed_at: null, created_at: "2026-08-14T00:00:00Z",
+    }] : []);
+    if (path === "/api/v1/mail-lists/7/requests/9" && request.method() === "POST") {
+      requestPending = false;
+      return json({ status: "ok" });
+    }
     if (path === "/api/v1/mail-lists/7/messages") return json({ items: [
-      { id: 101, folder: "inbox", subject: "群聊消息", from: "bob@example.com", from_name: "Bob", to: "family@example.com", date: 1786669200, size: 18, is_read: true, starred: false, pinned: false, important: false, muted: false, snippet: "周六中午一起吃饭吗？", message_id: "m1@example.com", thread_id: 101, thread_size: 1 },
-      { id: 102, folder: "sent", subject: "群聊消息", from: "alice@example.com", from_name: "Alice", to: "family@example.com", date: 1786669500, size: 12, is_read: true, starred: false, pinned: false, important: false, muted: false, snippet: "可以，我来订位置。", message_id: "m2@example.com", thread_id: 102, thread_size: 1 },
+      { id: 101, folder: "inbox", subject: "群聊消息", from: "bob@example.com", from_name: "Bob", to: "family@example.com", date: 1786669200, size: 18, is_read: true, starred: false, pinned: false, important: false, muted: false, snippet: "周六中午一起吃饭吗？", message_id: "m1@example.com", thread_id: 101, thread_size: 1, files: [] },
+      { id: 102, folder: "sent", subject: "群聊消息", from: "alice@example.com", from_name: "Alice", to: "family@example.com", date: 1786669500, size: 12, is_read: true, starred: false, pinned: false, important: false, muted: false, snippet: "可以，我来订位置。", message_id: "m2@example.com", thread_id: 102, thread_size: 1, files: ["menu.pdf"] },
     ] });
-    if (path === "/api/v1/send" && request.method() === "POST") return json({ status: "queued" });
+    if (path === "/api/v1/send" && request.method() === "POST") {
+      sentBody = request.postDataBuffer()?.toString("utf8") ?? "";
+      return json({ status: "queued" });
+    }
     return json([]);
   });
 
@@ -55,11 +67,34 @@ test("邮件群展示聊天记录并可从底部输入框发送", async ({ page 
 
   await expect(page.getByText("周六中午一起吃饭吗？")).toBeVisible();
   await expect(page.getByText("可以，我来订位置。")).toBeVisible();
+  await expect(page.getByTestId("group-avatar-grid")).toBeVisible();
+  await expect(page.getByTitle("展开群详情")).toBeVisible();
   const input = page.getByPlaceholder("输入消息…");
   await expect(input).toBeVisible();
-  await input.fill("我会提前十分钟到。");
+  await expect(input).toHaveJSProperty("tagName", "TEXTAREA");
+  await input.fill("@Bo");
+  await page.getByRole("button", { name: /Bob bob@example.com/ }).click();
+  await input.pressSequentially("请看文件");
+  await page.getByTitle("发送文件").click();
+  await page.locator('input[type="file"][multiple]').setInputFiles({ name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("placeholder") });
   await page.getByRole("button", { name: "发送消息" }).click();
-  await expect(page.getByText("我会提前十分钟到。")).toBeVisible();
+  await expect(page.getByText("@Bob 请看文件")).toBeVisible();
+  expect(sentBody).toContain('name="mentions"');
+  expect(sentBody).toContain("bob@example.com");
+  expect(sentBody).toContain('filename="plan.txt"');
+
+  await page.getByTitle("查找聊天记录").click();
+  const searchDialog = page.getByRole("dialog", { name: "查找聊天记录" });
+  await expect(searchDialog).toBeVisible();
+  await searchDialog.getByRole("button", { name: "文件", exact: true }).click();
+  await expect(searchDialog.getByText("menu.pdf")).toBeVisible();
+  await page.screenshot({ path: "../.cache/group-chat-search.png", fullPage: true });
+  await searchDialog.getByTitle("关闭").click();
+
+  await page.getByTitle("展开群详情").click();
+  await expect(page.getByText("Dave", { exact: true })).toBeVisible();
+  await page.getByTitle("批准").click();
+  await expect(page.getByText("Dave", { exact: true })).toHaveCount(0);
 
   await page.screenshot({ path: "../.cache/group-chat-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 1024, height: 768 });

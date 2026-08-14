@@ -27,6 +27,9 @@ var ErrLastAdmin = errors.New("cannot delete the last active administrator")
 // Store 封装 PostgreSQL 连接池。
 var ErrQuotaExceeded = errors.New("quota exceeded")
 
+// ErrMailListMemberLimit 表示邮件群成员数达到群主账户配置的上限。
+var ErrMailListMemberLimit = errors.New("mail list member limit exceeded")
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -261,7 +264,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*domain.User,
 		SELECT u.id, u.domain_id, u.local_part, u.password_hash, u.display_name,
 		       u.quota_bytes, u.used_bytes, u.is_admin, u.is_active, u.trusted_email, u.status, u.totp_secret, u.totp_enabled, u.created_at,
 		       u.max_mails, u.cloud_max_file_bytes, u.max_group_recipients, u.cloud_retain_days, u.cloud_quota_bytes,
-		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_templates,
+		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_list_members, u.max_mail_templates,
 		       u.max_devices, u.max_external_accounts, u.max_notes, u.mail_recovery_days, u.trash_retention_days,
 		       d.name
 		FROM users u JOIN domains d ON d.id = u.domain_id
@@ -269,7 +272,7 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*domain.User,
 		Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays, &domainName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", ErrNotFound
@@ -286,7 +289,7 @@ func (s *Store) ListUsersByDomain(ctx context.Context, domainID int64) ([]domain
 		SELECT id, domain_id, local_part, password_hash, display_name,
 		       quota_bytes, used_bytes, is_admin, is_active, trusted_email, status, totp_secret, totp_enabled, created_at,
 		       max_mails, cloud_max_file_bytes, max_group_recipients, cloud_retain_days, cloud_quota_bytes,
-		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_templates,
+		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_list_members, max_mail_templates,
 		       max_devices, max_external_accounts, max_notes, mail_recovery_days, trash_retention_days
 		FROM users WHERE domain_id = $1 AND NOT is_deleted ORDER BY local_part`, domainID)
 	if err != nil {
@@ -300,7 +303,7 @@ func (s *Store) ListUsersByDomain(ctx context.Context, domainID int64) ([]domain
 		if err := rows.Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays); err != nil {
 			return nil, err
 		}
@@ -326,7 +329,7 @@ func (s *Store) ListUsersByDomainPaged(ctx context.Context, domainID int64, page
 		SELECT id, domain_id, local_part, password_hash, display_name,
 		       quota_bytes, used_bytes, is_admin, is_active, trusted_email, status, totp_secret, totp_enabled, created_at,
 		       max_mails, cloud_max_file_bytes, max_group_recipients, cloud_retain_days, cloud_quota_bytes,
-		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_templates,
+		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_list_members, max_mail_templates,
 		       max_devices, max_external_accounts, max_notes, mail_recovery_days, trash_retention_days
 		FROM users WHERE domain_id = $1 AND NOT is_deleted ORDER BY local_part
 		LIMIT $2 OFFSET $3`, domainID, size, (page-1)*size)
@@ -341,7 +344,7 @@ func (s *Store) ListUsersByDomainPaged(ctx context.Context, domainID int64, page
 		if err := rows.Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays); err != nil {
 			return nil, 0, err
 		}
@@ -545,13 +548,13 @@ func (s *Store) GetUserByID(ctx context.Context, id int64) (*domain.User, error)
 		SELECT id, domain_id, local_part, password_hash, display_name,
 		       quota_bytes, used_bytes, is_admin, is_active, trusted_email, status, totp_secret, totp_enabled, created_at,
 		       max_mails, cloud_max_file_bytes, max_group_recipients, cloud_retain_days, cloud_quota_bytes,
-		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_templates,
+		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_list_members, max_mail_templates,
 		       max_devices, max_external_accounts, max_notes, mail_recovery_days, trash_retention_days
 		FROM users WHERE id = $1 AND NOT is_deleted`, id).
 		Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -569,13 +572,13 @@ func (s *Store) GetUserByIDIncludeDeleted(ctx context.Context, id int64) (*domai
 		SELECT id, domain_id, local_part, password_hash, display_name,
 		       quota_bytes, used_bytes, is_admin, is_active, trusted_email, status, totp_secret, totp_enabled, created_at,
 		       max_mails, cloud_max_file_bytes, max_group_recipients, cloud_retain_days, cloud_quota_bytes,
-		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_templates,
+		       cloud_ttl_days, max_filter_rules, max_aggregate_rules, max_contact_groups, max_mail_list_members, max_mail_templates,
 		       max_devices, max_external_accounts, max_notes, mail_recovery_days, trash_retention_days
 		FROM users WHERE id = $1`, id).
 		Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -736,7 +739,7 @@ func (s *Store) ListDeletedUsers(ctx context.Context) ([]domain.User, error) {
 		SELECT u.id, u.domain_id, u.local_part, u.password_hash, u.display_name,
 		       u.quota_bytes, u.used_bytes, u.is_admin, u.is_active, u.trusted_email, u.status, u.totp_secret, u.totp_enabled, u.created_at,
 		       u.max_mails, u.cloud_max_file_bytes, u.max_group_recipients, u.cloud_retain_days, u.cloud_quota_bytes,
-		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_templates,
+		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_list_members, u.max_mail_templates,
 		       u.max_devices, u.max_external_accounts, u.max_notes, u.mail_recovery_days, u.trash_retention_days,
 		       d.name
 		FROM users u JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
@@ -753,7 +756,7 @@ func (s *Store) ListDeletedUsers(ctx context.Context) ([]domain.User, error) {
 		if err := rows.Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays, &domainName); err != nil {
 			return nil, err
 		}
@@ -780,7 +783,7 @@ func (s *Store) ListDeletedUsersPaged(ctx context.Context, page, size int) ([]do
 		SELECT u.id, u.domain_id, u.local_part, u.password_hash, u.display_name,
 		       u.quota_bytes, u.used_bytes, u.is_admin, u.is_active, u.trusted_email, u.status, u.totp_secret, u.totp_enabled, u.created_at,
 		       u.max_mails, u.cloud_max_file_bytes, u.max_group_recipients, u.cloud_retain_days, u.cloud_quota_bytes,
-		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_templates,
+		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_list_members, u.max_mail_templates,
 		       u.max_devices, u.max_external_accounts, u.max_notes, u.mail_recovery_days, u.trash_retention_days,
 		       d.name
 		FROM users u JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
@@ -798,7 +801,7 @@ func (s *Store) ListDeletedUsersPaged(ctx context.Context, page, size int) ([]do
 		if err := rows.Scan(&u.ID, &u.DomainID, &u.LocalPart, &u.PasswordHash, &u.DisplayName,
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status, &u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays, &domainName); err != nil {
 			return nil, 0, err
 		}
@@ -872,7 +875,7 @@ func (s *Store) ListPendingUsers(ctx context.Context) ([]domain.User, error) {
 		       u.quota_bytes, u.used_bytes, u.is_admin, u.is_active, u.trusted_email, u.status,
 		       u.totp_secret, u.totp_enabled, u.created_at,
 		       u.max_mails, u.cloud_max_file_bytes, u.max_group_recipients, u.cloud_retain_days, u.cloud_quota_bytes,
-		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_templates,
+		       u.cloud_ttl_days, u.max_filter_rules, u.max_aggregate_rules, u.max_contact_groups, u.max_mail_list_members, u.max_mail_templates,
 		       u.max_devices, u.max_external_accounts, u.max_notes, u.mail_recovery_days, u.trash_retention_days,
 		       d.name
 		FROM users u JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
@@ -891,7 +894,7 @@ func (s *Store) ListPendingUsers(ctx context.Context) ([]domain.User, error) {
 			&u.QuotaBytes, &u.UsedBytes, &u.IsAdmin, &u.IsActive, &u.TrustedEmail, &u.Status,
 			&u.TotpSecret, &u.TotpEnabled, &u.CreatedAt,
 			&u.MaxMails, &u.CloudMaxFileBytes, &u.MaxGroupRecipients, &u.CloudRetainDays, &u.CloudQuotaBytes,
-			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailTemplates,
+			&u.CloudTTLDays, &u.MaxFilterRules, &u.MaxAggregateRules, &u.MaxContactGroups, &u.MaxMailListMembers, &u.MaxMailTemplates,
 			&u.MaxDevices, &u.MaxExternalAccounts, &u.MaxNotes, &u.MailRecoveryDays, &u.TrashRetentionDays, &domainName); err != nil {
 			return nil, err
 		}

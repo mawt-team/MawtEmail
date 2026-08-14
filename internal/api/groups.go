@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -132,6 +133,10 @@ func (s *Server) handleAdminAddMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.AddListMember(r.Context(), currentUserID(r), id, req.Address); err != nil {
+		if errors.Is(err, store.ErrMailListMemberLimit) {
+			writeErr(w, http.StatusConflict, "邮件群成员已达账户设置上限")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "添加成员失败")
 		return
 	}

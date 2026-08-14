@@ -438,6 +438,7 @@ export interface MailListMember {
   list_id: number;
   address: string;
   nickname: string;
+  avatar: string;
 }
 
 // MailListSettings 是当前用户对某邮件群的个性化设置(对标微信群聊设置)。
@@ -453,8 +454,12 @@ export interface MailListSettings {
 }
 
 // MailListMessagesResponse 是邮件群聊天时间线，items 按时间正序返回。
+export interface MailListMessage extends Mail {
+  files: string[];
+}
+
 export interface MailListMessagesResponse {
-  items: Mail[];
+  items: MailListMessage[];
 }
 
 // MailListMention 是邮件群 @成员提醒(铃铛展示)。

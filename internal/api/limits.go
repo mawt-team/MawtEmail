@@ -43,22 +43,23 @@ func (s *Server) currentUser(r *http.Request) *domain.User {
 func (s *Server) effectiveLimits(u *domain.User) map[string]any {
 	cfg := s.cfg.Limits
 	return map[string]any{
-		"quota_bytes":          u.QuotaBytes,
-		"max_mails":            limitValueInt(u.MaxMails, 0),
-		"cloud_max_file_bytes": limitValueInt64(u.CloudMaxFileBytes, cfg.CloudMaxFileBytes),
-		"max_group_recipients": limitValueInt(u.MaxGroupRecipients, cfg.MaxGroupRecipients),
-		"cloud_retain_days":    limitValueInt(u.CloudRetainDays, 0),
-		"cloud_quota_bytes":    limitValueInt64(u.CloudQuotaBytes, cfg.CloudQuotaBytes),
-		"cloud_ttl_days":       limitValueInt(u.CloudTTLDays, 0),
-		"max_filter_rules":     limitValueInt(u.MaxFilterRules, 0),
-		"max_aggregate_rules":  limitValueInt(u.MaxAggregateRules, 0),
-		"max_contact_groups":   limitValueInt(u.MaxContactGroups, 0),
-		"max_mail_templates":   limitValueInt(u.MaxMailTemplates, 0),
-		"max_devices":          limitValueInt(u.MaxDevices, cfg.MaxDevices),
+		"quota_bytes":           u.QuotaBytes,
+		"max_mails":             limitValueInt(u.MaxMails, 0),
+		"cloud_max_file_bytes":  limitValueInt64(u.CloudMaxFileBytes, cfg.CloudMaxFileBytes),
+		"max_group_recipients":  limitValueInt(u.MaxGroupRecipients, cfg.MaxGroupRecipients),
+		"cloud_retain_days":     limitValueInt(u.CloudRetainDays, 0),
+		"cloud_quota_bytes":     limitValueInt64(u.CloudQuotaBytes, cfg.CloudQuotaBytes),
+		"cloud_ttl_days":        limitValueInt(u.CloudTTLDays, 0),
+		"max_filter_rules":      limitValueInt(u.MaxFilterRules, 0),
+		"max_aggregate_rules":   limitValueInt(u.MaxAggregateRules, 0),
+		"max_contact_groups":    limitValueInt(u.MaxContactGroups, 0),
+		"max_mail_list_members": limitValueInt(u.MaxMailListMembers, 100),
+		"max_mail_templates":    limitValueInt(u.MaxMailTemplates, 0),
+		"max_devices":           limitValueInt(u.MaxDevices, cfg.MaxDevices),
 		"max_external_accounts": limitValueInt(u.MaxExternalAccounts, cfg.MaxExternalAccounts),
-		"max_notes":            limitValueInt(u.MaxNotes, 0),
-		"mail_recovery_days":   limitValueInt(u.MailRecoveryDays, cfg.MailRecoveryDays),
-		"trash_retention_days": limitValueInt(u.TrashRetentionDays, 0),
+		"max_notes":             limitValueInt(u.MaxNotes, 0),
+		"mail_recovery_days":    limitValueInt(u.MailRecoveryDays, cfg.MailRecoveryDays),
+		"trash_retention_days":  limitValueInt(u.TrashRetentionDays, 0),
 	}
 }
 
