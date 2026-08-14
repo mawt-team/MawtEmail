@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+/* ═══════════════════════════════════════════════
+   MawtEmail 官网 — 商业级浅色设计令牌
+   参考 1Panel / Halo 的商业化设计语言
+   ═══════════════════════════════════════════════ */
+
+@theme {
+  /* 主色 */
+  --color-primary: #2563eb;
+  --color-primary-dark: #1d4ed8;
+  --color-primary-light: #3b82f6;
+  --color-primary-50: #eff6ff;
+  --color-primary-100: #dbeafe;
+  --color-primary-200: #bfdbfe;
+  --color-primary-600: #2563eb;
+  --color-primary-700: #1d4ed8;
+
+  /* 中性色 */
+  --color-bg: #ffffff;
+  --color-bg-alt: #f8fafc;
+  --color-bg-blue: #f0f7ff;
+  --color-surface: #ffffff;
+  --color-border: #e2e8f0;
+  --color-border-light: #f1f5f9;
+  --color-text: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #94a3b8;
+  --color-text-faint: #cbd5e1;
+
+  /* 强调色 */
+  --color-teal: #0891b2;
+  --color-violet: #7c3aed;
+  --color-amber: #d97706;
+  --color-rose: #e11d48;
+  --color-emerald: #059669;
+
+  /* Hero 深色区 */
+  --color-hero: #0f172a;
+  --color-hero-surface: #1e293b;
+
+  /* 字体 */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", Consolas, monospace;
+
+  /* 动画 */
+  --animate-fade-in: fadeInUp 0.6s ease forwards;
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-pulse-slow: pulseSlow 4s ease-in-out infinite;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(32px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+
+@keyframes pulseSlow {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.85; }
+}
+
+@keyframes typeCursor {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ═══════════════════════════════════════════════
+   基础样式
+   ═══════════════════════════════════════════════ */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.6;
+}
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: #f8fafc; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* ═══════════════════════════════════════════════
+   通用组件
+   ═══════════════════════════════════════════════ */
+
+/* 主按钮 */
+.btn-primary {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.75rem 2rem;
+  border-radius: 0.5rem;
+  font-weight: 600; font-size: 0.9375rem;
+  color: #fff;
+  background: var(--color-primary);
+  transition: all 0.2s;
+  border: none; cursor: pointer;
+}
+.btn-primary:hover {
+  background: var(--color-primary-dark);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+  transform: translateY(-1px);
+}
+
+/* 次按钮 */
+.btn-secondary {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.75rem 2rem;
+  border-radius: 0.5rem;
+  font-weight: 600; font-size: 0.9375rem;
+  color: var(--color-text);
+  background: #fff;
+  border: 1.5px solid var(--color-border);
+  transition: all 0.2s; cursor: pointer;
+}
+.btn-secondary:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.1);
+}
+
+/* 幽灵按钮（深色背景用） */
+.btn-ghost {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.75rem 2rem;
+  border-radius: 0.5rem;
+  font-weight: 600; font-size: 0.9375rem;
+  color: #fff;
+  background: rgba(255,255,255,0.1);
+  border: 1.5px solid rgba(255,255,255,0.2);
+  transition: all 0.2s; cursor: pointer;
+}
+.btn-ghost:hover {
+  background: rgba(255,255,255,0.2);
+  border-color: rgba(255,255,255,0.4);
+}
+
+/* 卡片 */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  transition: box-shadow 0.25s, border-color 0.25s, transform 0.25s;
+}
+.card:hover {
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  border-color: var(--color-primary-200);
+  transform: translateY(-3px);
+}
+
+/* 标签 */
+.badge {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.6875rem; font-weight: 600;
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary-100);
+}
+
+/* Section 标题 */
+.section-label {
+  display: inline-flex; align-items: center; gap: 0.375rem;
+  padding: 0.3rem 0.875rem;
+  border-radius: 9999px;
+  font-size: 0.75rem; font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-100);
+  margin-bottom: 1rem;
+}
+
+/* 代码块 */
+.code-block {
+  background: #0f172a;
+  border-radius: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  overflow-x: auto;
+  color: #e2e8f0;
+}
+.code-block .tok-cm { color: #64748b; font-style: italic; }
+.code-block .tok-kw { color: #c084fc; }
+.code-block .tok-str { color: #34d399; }
+.code-block .tok-num { color: #fbbf24; }
+.code-block .tok-fn { color: #22d3ee; }
+.code-block .tok-op { color: #94a3b8; }
+
+/* 滚动渐入 */
+.reveal { opacity: 0; }
+.reveal.is-visible { animation: var(--animate-fade-in); }
+
+/* 产品截图阴影 */
+.product-shadow {
+  box-shadow:
+    0 0 0 1px rgba(255,255,255,0.1),
+    0 25px 50px -12px rgba(0, 0, 0, 0.4),
+    0 0 80px -20px rgba(37, 99, 235, 0.3);
+}
+
+/* 交替行背景 */
+.section-alt {
+  background: var(--color-bg-alt);
+}
+
+/* Webmail mockup 内部样式 */
+.mock-sidebar {
+  background: #1a2332;
+}
+.mock-list {
+  background: #1e293b;
+}
+.mock-content {
+  background: #0f172a;
+}

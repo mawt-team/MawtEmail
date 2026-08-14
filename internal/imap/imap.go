@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mawtemail/mawtemail/internal/auth"
 	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/events"
 	"github.com/mawtemail/mawtemail/internal/mailparse"
@@ -56,6 +57,7 @@ type Server struct {
 	TLSCert     *tls.Certificate // 非空时启用 STARTTLS(RFC 3501 6.2.1)
 	TLSConfig   *tls.Config      // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
 	ImplicitTLS bool             // 为 true 时连接建立后直接进行 TLS 握手(993 IMAPS)
+	AuthLimiter *auth.LoginLimiter
 }
 
 // ListenAndServe 监听并服务 IMAP 连接,直到 ctx 取消。
@@ -340,6 +342,10 @@ func (ses *session) closeEvents() {
 // ---------------------------------------------------------------------------
 
 func (ses *session) login(tag, arg string) {
+	if !ses.isTLS() {
+		ses.no(tag, "TLS required before authentication")
+		return
+	}
 	// 参数:<user> <password>(可能带引号)
 	user, pass, err := parseQuotedPair(arg)
 	if err != nil || user == "" || pass == "" {
@@ -351,6 +357,10 @@ func (ses *session) login(tag, arg string) {
 
 // authenticate 处理 AUTHENTICATE PLAIN(仅支持 PLAIN)。
 func (ses *session) authenticate(tag, mech string) {
+	if !ses.isTLS() {
+		ses.no(tag, "TLS required before authentication")
+		return
+	}
 	if !strings.EqualFold(mech, "PLAIN") {
 		ses.no(tag, "不支持的认证机制: "+mech)
 		return
@@ -376,15 +386,30 @@ func (ses *session) authenticate(tag, mech string) {
 
 // authenticateCredentials 校验用户名/密码并建立会话。
 func (ses *session) authenticateCredentials(tag, user, pass string) {
-	u, dn, err := ses.srv.Store.GetUserByEmail(ses.ctx, strings.ToLower(strings.TrimSpace(user)))
+	account := strings.ToLower(strings.TrimSpace(user))
+	key := auth.LoginLimitKey(imapRemoteHost(ses.conn), account)
+	if ses.srv.AuthLimiter != nil && !ses.srv.AuthLimiter.Allow(key, time.Now()) {
+		ses.no(tag, "用户名或密码错误")
+		return
+	}
+	u, dn, err := ses.srv.Store.GetUserByEmail(ses.ctx, account)
 	if err != nil || !u.IsActive {
+		if ses.srv.AuthLimiter != nil {
+			ses.srv.AuthLimiter.Failure(key, time.Now())
+		}
 		ses.no(tag, "用户名或密码错误")
 		return
 	}
 	ok, verr := ses.srv.Auth(ses.ctx, u.Email(dn), pass)
 	if verr != nil || !ok {
+		if ses.srv.AuthLimiter != nil {
+			ses.srv.AuthLimiter.Failure(key, time.Now())
+		}
 		ses.no(tag, "用户名或密码错误")
 		return
+	}
+	if ses.srv.AuthLimiter != nil {
+		ses.srv.AuthLimiter.Success(key)
 	}
 	// 检查用户是否已开启 IMAP 客户端访问
 	if prefs, perr := ses.srv.Store.GetUserPrefs(ses.ctx, u.ID); perr == nil && !prefs.ImapEnabled {
@@ -458,10 +483,21 @@ func splitArgs(arg string) ([]string, error) {
 // capabilityList 返回当前会话可用的能力列表(TLS 生效后不再通告 STARTTLS)。
 func (ses *session) capabilityList() []string {
 	caps := []string{"IMAP4rev1", "UIDPLUS", "MOVE", "IDLE", "NAMESPACE"}
+	if !ses.isTLS() {
+		caps = append(caps, "LOGINDISABLED")
+	}
 	if (ses.srv.TLSCert != nil || ses.srv.TLSConfig != nil) && !ses.isTLS() {
 		caps = append(caps, "STARTTLS")
 	}
 	return caps
+}
+
+func imapRemoteHost(conn net.Conn) string {
+	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err == nil {
+		return host
+	}
+	return conn.RemoteAddr().String()
 }
 
 func (ses *session) capability(tag string) {
@@ -1116,21 +1152,21 @@ func (ses *session) saveMessage(folder string, data []byte, t time.Time) (*saveR
 		date = t
 	}
 	if err := ses.srv.Store.IndexMail(ses.ctx, ses.userID, &domain.MailIndex{
-		UserID:      ses.userID,
-		Folder:      folder,
-		MaildirRel:  rel,
-		MessageID:   mailparse.MessageIDOrDefault(meta.MessageID, ""),
-		Subject:     meta.Subject,
-		FromAddress: meta.FromAddress,
-		FromName:    meta.FromName,
-		ToAddresses: meta.ToAddresses,
-		CcAddresses: meta.CcAddresses,
-		Date:        date,
-		SizeBytes:   int64(len(data)),
-		BodyText:    meta.BodyText,
-		HTMLBody:    meta.HTMLBody,
-		HasAttachment: mailparse.HasAttachment(data),
-		AttachmentNames: mailparse.AttachmentNames(data),
+		UserID:           ses.userID,
+		Folder:           folder,
+		MaildirRel:       rel,
+		MessageID:        mailparse.MessageIDOrDefault(meta.MessageID, ""),
+		Subject:          meta.Subject,
+		FromAddress:      meta.FromAddress,
+		FromName:         meta.FromName,
+		ToAddresses:      meta.ToAddresses,
+		CcAddresses:      meta.CcAddresses,
+		Date:             date,
+		SizeBytes:        int64(len(data)),
+		BodyText:         meta.BodyText,
+		HTMLBody:         meta.HTMLBody,
+		HasAttachment:    mailparse.HasAttachment(data),
+		AttachmentNames:  mailparse.AttachmentNames(data),
 		ReceiptRequested: meta.ReceiptRequested,
 		Priority:         meta.Priority,
 	}); err != nil {

@@ -21,6 +21,9 @@ var ErrNotFound = errors.New("记录不存在")
 // ErrConflict 表示唯一约束冲突(如重复的用户名)。
 var ErrConflict = errors.New("记录已存在")
 
+// ErrLastAdmin prevents removal of the final active administrator account.
+var ErrLastAdmin = errors.New("cannot delete the last active administrator")
+
 // Store 封装 PostgreSQL 连接池。
 var ErrQuotaExceeded = errors.New("quota exceeded")
 
@@ -481,6 +484,55 @@ func (s *Store) DeleteUser(ctx context.Context, actor, id int64) error {
 		return err
 	}
 	if res.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteOwnAccount disables and soft-deletes an account while retaining mailbox
+// data for the configured retention/recovery process. All sessions are revoked
+// in the same transaction so existing access and refresh tokens stop working.
+func (s *Store) DeleteOwnAccount(ctx context.Context, userID int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	var isAdmin bool
+	if err := tx.QueryRow(ctx,
+		`SELECT is_admin FROM users WHERE id = $1 AND NOT is_deleted FOR UPDATE`, userID).Scan(&isAdmin); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if isAdmin {
+		var admins int
+		if err := tx.QueryRow(ctx,
+			`SELECT count(*) FROM users WHERE is_admin AND is_active AND NOT is_deleted`).Scan(&admins); err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_sessions SET revoked_at = now(), updated_by = $1, updated_at = now()
+		WHERE user_id = $1 AND revoked_at IS NULL AND NOT is_deleted`, userID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE users SET is_active = FALSE, is_deleted = TRUE, deleted_by = $1,
+			deleted_at = now(), updated_by = $1, updated_at = now()
+		WHERE id = $1 AND NOT is_deleted`, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	return tx.Commit(ctx)

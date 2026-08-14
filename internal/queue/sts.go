@@ -16,32 +16,75 @@ import (
 
 // mtaSTSPolicy 是解析后的 MTA-STS 策略(RFC 8461)。
 type mtaSTSPolicy struct {
-	Mode string   // enforce / testing / none
-	MX   []string // 允许的 MX 主机(支持 *.example.com 通配)
+	Mode   string
+	MX     []string
+	MaxAge int64
 }
 
-// mtaSTSRecord 解析 _mta-sts.<domain> TXT 记录,返回模式。
-// 记录格式:v=STSv1; id=<id>; mode=enforce|testing|none
+// mtaSTSRecord parses the RFC 8461 discovery TXT record and returns its id.
 func mtaSTSRecord(txt string) (string, error) {
-	mode := ""
+	version, id := "", ""
 	for _, part := range strings.Split(txt, ";") {
 		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
 		if len(kv) != 2 {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(kv[0]), "mode") {
-			mode = strings.ToLower(strings.TrimSpace(kv[1]))
+		switch strings.ToLower(strings.TrimSpace(kv[0])) {
+		case "v":
+			version = strings.TrimSpace(kv[1])
+		case "id":
+			id = strings.TrimSpace(kv[1])
 		}
 	}
-	if !strings.HasPrefix(strings.ToLower(txt), "v=stsv1") {
+	if !strings.EqualFold(version, "STSv1") {
 		return "", errors.New("非 MTA-STS 记录")
 	}
-	switch mode {
-	case "enforce", "testing", "none":
-		return mode, nil
-	default:
-		return "", fmt.Errorf("未知的 MTA-STS 模式: %q", mode)
+	if id == "" || len(id) > 32 {
+		return "", errors.New("MTA-STS 策略 id 无效")
 	}
+	return id, nil
+}
+
+func parseMTASTSPolicy(body []byte) (*mtaSTSPolicy, error) {
+	p := &mtaSTSPolicy{}
+	version := ""
+	maxAgeSet := false
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			return nil, errors.New("MTA-STS 策略行格式无效")
+		}
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
+		switch key {
+		case "version":
+			version = value
+		case "mode":
+			p.Mode = strings.ToLower(value)
+		case "mx":
+			if value != "" {
+				p.MX = append(p.MX, value)
+			}
+		case "max_age":
+			if _, err := fmt.Sscanf(value, "%d", &p.MaxAge); err != nil {
+				return nil, errors.New("MTA-STS max_age 无效")
+			}
+			maxAgeSet = true
+		}
+	}
+	if !strings.EqualFold(version, "STSv1") {
+		return nil, errors.New("MTA-STS 策略版本无效")
+	}
+	if p.Mode != "enforce" && p.Mode != "testing" && p.Mode != "none" {
+		return nil, errors.New("MTA-STS 策略模式无效")
+	}
+	if !maxAgeSet || p.MaxAge < 0 || (p.Mode != "none" && len(p.MX) == 0) {
+		return nil, errors.New("MTA-STS 策略内容不完整")
+	}
+	return p, nil
 }
 
 // httpClient 用于获取 MTA-STS 策略文件(测试可替换)。
@@ -58,14 +101,14 @@ func fetchMTASTSPolicy(ctx context.Context, domain string) *mtaSTSPolicy {
 	if err != nil {
 		return nil
 	}
-	mode := ""
+	id := ""
 	for _, t := range txts {
-		if m, err := mtaSTSRecord(t); err == nil {
-			mode = m
+		if parsedID, err := mtaSTSRecord(t); err == nil {
+			id = parsedID
 			break
 		}
 	}
-	if mode == "" || mode == "none" {
+	if id == "" {
 		return nil // 无策略或显式 none:不强制
 	}
 
@@ -87,18 +130,9 @@ func fetchMTASTSPolicy(ctx context.Context, domain string) *mtaSTSPolicy {
 	if err != nil {
 		return nil
 	}
-	p := &mtaSTSPolicy{Mode: mode}
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if v, ok := strings.CutPrefix(line, "mx:"); ok {
-			mx := strings.TrimSpace(v)
-			if mx != "" {
-				p.MX = append(p.MX, mx)
-			}
-		}
+	p, err := parseMTASTSPolicy(body)
+	if err != nil || p.Mode == "none" {
+		return nil
 	}
 	return p
 }
@@ -132,29 +166,9 @@ type tlsaRecord struct {
 
 // lookupTLSA 查询 _25._tcp.<mxHost> 的 TLSA 记录。
 func lookupTLSA(ctx context.Context, mxHost string) (*tlsaRecord, error) {
-	txts, err := net.DefaultResolver.LookupTXT(ctx, "_25._tcp."+mxHost)
-	if err != nil || len(txts) == 0 {
-		return nil, errors.New("无 TLSA 记录")
-	}
-	for _, t := range txts {
-		fields := strings.Fields(t)
-		if len(fields) != 4 {
-			continue
-		}
-		var usage, sel, match int
-		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &usage, &sel, &match); err != nil {
-			continue
-		}
-		if usage != 3 && usage != 2 {
-			continue // 仅支持 DANE-EE(3)与 DANE-TA(2)
-		}
-		digest, err := hex.DecodeString(fields[3])
-		if err != nil || len(digest) != sha256.Size {
-			continue
-		}
-		return &tlsaRecord{MatchType: match, Selector: sel, Digest: digest}, nil
-	}
-	return nil, errors.New("无可用 TLSA 记录")
+	_ = ctx
+	_ = mxHost
+	return nil, errors.New("TLSA lookup unavailable without a DNSSEC-capable resolver")
 }
 
 // verifyTLSA 用 TLSA 摘要校验证书链(首个证书或其 SPKI)。

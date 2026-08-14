@@ -5,7 +5,6 @@ package queue
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
@@ -268,6 +267,10 @@ func (q *Queue) sendOne(ctx context.Context, from, rcpt string, data []byte) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if sts != nil && sts.Mode == "enforce" && !sts.allows(h) {
+			lastErr = fmt.Errorf("MTA-STS policy does not allow MX %s", h)
+			continue
+		}
 		addr := net.JoinHostPort(h, "25")
 		dialer := &net.Dialer{Timeout: 30 * time.Second}
 		raw, err := dialer.DialContext(ctx, "tcp", addr)
@@ -289,20 +292,18 @@ func (q *Queue) sendOne(ctx context.Context, from, rcpt string, data []byte) err
 			continue
 		}
 		// MTA-STS enforce + 主机在允许列表:强制 STARTTLS 并按 DANE 校验
-		if sts != nil && sts.Mode == "enforce" && sts.allows(h) {
+		startTLS, _ := c.Extension("STARTTLS")
+		if startTLS {
 			tlsCfg := &tls.Config{ServerName: h, MinVersion: tls.VersionTLS12}
-			if tsa, tErr := lookupTLSA(ctx, h); tErr == nil {
-				// 有 DANE 记录:自校验证书指纹(不信任系统 CA 链,按 TLSA 匹配)
-				tlsCfg.InsecureSkipVerify = true
-				tlsCfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-					return verifyTLSA(rawCerts, tsa)
-				}
-			}
 			if err := c.StartTLS(tlsCfg); err != nil {
 				_ = c.Close()
 				lastErr = fmt.Errorf("MTA-STS 要求 TLS 但握手失败 %s: %w", addr, err)
 				continue
 			}
+		} else if sts != nil && sts.Mode == "enforce" {
+			_ = c.Close()
+			lastErr = fmt.Errorf("MTA-STS requires STARTTLS but %s did not advertise it", addr)
+			continue
 		}
 		if err := c.Mail(from); err != nil {
 			_ = c.Close()

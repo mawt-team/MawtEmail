@@ -1,0 +1,4 @@
+-- 004_totp.sql:用户双因素认证(TOTP)字段。
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS totp_secret  TEXT    NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;

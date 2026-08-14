@@ -260,6 +260,9 @@ func (s *Server) handleGetMail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
 		return
 	}
+	if !s.requireMailUnlock(w, r, m.ID) {
+		return
+	}
 
 	// 读取 Maildir 原始文件
 	u, domainName, err := s.store.GetUserByEmail(r.Context(), claimsFrom(r).Email)
@@ -773,6 +776,9 @@ func (s *Server) handleGetRawMail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
 		return
 	}
+	if !s.requireMailUnlock(w, r, m.ID) {
+		return
+	}
 	raw, err := s.rawMessage(r, m)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "邮件文件不存在")
@@ -798,6 +804,7 @@ func (s *Server) handleExportMbox(w http.ResponseWriter, r *http.Request) {
 	var all []store.MailMessage
 	for _, f := range folders {
 		page := 1
+		folderCount := 0
 		for {
 			items, total, err := s.store.ListMails(r.Context(), uid, f, page, 100, "", "", 0)
 			if err != nil {
@@ -805,10 +812,16 @@ func (s *Server) handleExportMbox(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			all = append(all, items...)
-			if len(items) == 0 || int64(len(all)) >= total {
+			folderCount += len(items)
+			if len(items) == 0 || int64(folderCount) >= total {
 				break
 			}
 			page++
+		}
+	}
+	for i := range all {
+		if !s.requireMailUnlock(w, r, all[i].ID) {
+			return
 		}
 	}
 	u, domainName, err := s.store.GetUserByEmail(r.Context(), claimsFrom(r).Email)

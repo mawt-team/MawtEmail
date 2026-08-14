@@ -58,9 +58,9 @@ func TestParseSeqSet(t *testing.T) {
 
 func TestParseFetchItems(t *testing.T) {
 	cases := []struct {
-		in      string
-		want    []string // item name + section 摘要
-		hasErr  bool
+		in     string
+		want   []string // item name + section 摘要
+		hasErr bool
 	}{
 		{"(FLAGS UID)", []string{"FLAGS", "UID"}, false},
 		{"BODY[]", []string{"BODY[]"}, false},
@@ -412,6 +412,9 @@ func TestSTARTTLS(t *testing.T) {
 	if !strings.Contains(line, "STARTTLS") {
 		t.Fatalf("CAPABILITY 应含 STARTTLS: %q", line)
 	}
+	if !strings.Contains(line, "LOGINDISABLED") {
+		t.Fatalf("明文 CAPABILITY 应含 LOGINDISABLED: %q", line)
+	}
 	if line, _ = r.ReadString('\n'); !strings.Contains(line, "a1 OK") {
 		t.Fatalf("CAPABILITY 未完成: %q", line)
 	}
@@ -431,6 +434,9 @@ func TestSTARTTLS(t *testing.T) {
 	fmt.Fprintf(tconn, "a3 CAPABILITY\r\n")
 	if line, _ = tr.ReadString('\n'); strings.Contains(line, "STARTTLS") {
 		t.Fatalf("TLS 后不应再通告 STARTTLS: %q", line)
+	}
+	if strings.Contains(line, "LOGINDISABLED") {
+		t.Fatalf("TLS 后不应通告 LOGINDISABLED: %q", line)
 	}
 	if line, _ = tr.ReadString('\n'); !strings.Contains(line, "a3 OK") {
 		t.Fatalf("TLS 内 CAPABILITY 未完成: %q", line)

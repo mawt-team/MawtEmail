@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
@@ -44,6 +45,8 @@ type Server struct {
 	geoipDB        *geoip.Reader // IP 地理位置查询(可为 nil)
 	permCache      *permCache    // RBAC 权限集缓存(角色变更时整表失效)
 	startTime      time.Time     // 进程启动时间(系统状态页运行时长)
+	unlockMu       sync.Mutex
+	unlockGrants   map[string]time.Time // access-session unlock grants
 }
 
 // New 创建 API 服务。bus 可为 nil(禁用实时通知)。
@@ -63,6 +66,7 @@ func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router
 		bus:            bus,
 		permCache:      newPermCache(),
 		startTime:      time.Now(),
+		unlockGrants:   make(map[string]time.Time),
 	}
 	for _, raw := range cfg.HTTP.TrustedProxies {
 		prefix, err := netip.ParsePrefix(raw)
@@ -101,6 +105,13 @@ func (s *Server) StartJanitor(ctx context.Context) {
 				s.limiter.cleanup(30*time.Minute, now)
 				s.pixelLim.cleanup(10*time.Minute, now)
 				s.sendLim.cleanup(10*time.Minute, now)
+				s.unlockMu.Lock()
+				for key, expires := range s.unlockGrants {
+					if !expires.After(now) {
+						delete(s.unlockGrants, key)
+					}
+				}
+				s.unlockMu.Unlock()
 			}
 		}
 	}()
@@ -240,6 +251,7 @@ func (s *Server) protectedRoutes() http.Handler {
 
 	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("PUT /api/v1/me", s.handleUpdateMe)
+	mux.HandleFunc("DELETE /api/v1/me", s.handleDeleteMe)
 	mux.HandleFunc("GET /api/v1/trusted-emails", s.handleGetTrustedEmails)
 	mux.HandleFunc("POST /api/v1/trusted-emails/verify-code", s.handleSendTrustedEmailCode)
 	mux.HandleFunc("POST /api/v1/trusted-emails/confirm", s.handleConfirmTrustedEmail)

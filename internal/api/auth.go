@@ -204,7 +204,12 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.
 		OSName:     uaInfo.OSName,
 		Location:   location,
 	}
-	_, evicted, err := s.store.CreateSession(r.Context(), u.ID, store.HashToken(refresh), dev, ip, uaStr, limitValueInt(u.MaxDevices, s.cfg.Limits.MaxDevices))
+	accessClaims, err := s.issuer.Verify(access)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "签发令牌失败")
+		return
+	}
+	_, evicted, err := s.store.CreateSession(r.Context(), u.ID, store.HashToken(refresh), store.HashToken(accessClaims.JTI), dev, ip, uaStr, limitValueInt(u.MaxDevices, s.cfg.Limits.MaxDevices))
 	if err != nil {
 		s.logger.Warn("登记会话失败", "error", err)
 	}
@@ -335,7 +340,12 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 轮换:会话登记替换为新哈希,旧令牌立即失效
-	rotated, rerr := s.store.RotateSessionToken(r.Context(), store.HashToken(req.RefreshToken), store.HashToken(newRefresh))
+	accessClaims, verr := s.issuer.Verify(token)
+	if verr != nil {
+		writeErr(w, http.StatusInternalServerError, "签发令牌失败")
+		return
+	}
+	rotated, rerr := s.store.RotateSessionToken(r.Context(), store.HashToken(req.RefreshToken), store.HashToken(newRefresh), store.HashToken(accessClaims.JTI))
 	if rerr != nil || !rotated {
 		writeErr(w, http.StatusUnauthorized, "刷新令牌已失效,请重新登录")
 		return
@@ -355,6 +365,11 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		claims, err := s.issuer.Verify(token)
 		if err != nil || !auth.IsAccessToken(claims) {
 			writeErr(w, http.StatusUnauthorized, "访问令牌无效或已过期")
+			return
+		}
+		valid, err := s.store.AccessSessionValid(r.Context(), claims.UserID, store.HashToken(claims.JTI))
+		if err != nil || !valid {
+			writeErr(w, http.StatusUnauthorized, "会话已失效,请重新登录")
 			return
 		}
 		ctx := context.WithValue(r.Context(), claimsKey, claims)
@@ -442,6 +457,49 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		IsAdmin:              u.IsAdmin,
 		TrustedEmailRequired: u.TrustedEmail == "",
 	})
+}
+
+// handleDeleteMe verifies the current credentials and soft-deletes the account.
+func (s *Server) handleDeleteMe(w http.ResponseWriter, r *http.Request) {
+	c := claimsFrom(r)
+	if c == nil {
+		writeErr(w, http.StatusUnauthorized, "未认证")
+		return
+	}
+	var req struct {
+		Password     string `json:"password"`
+		TOTPCode     string `json:"totp_code"`
+		ConfirmEmail string `json:"confirm_email"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Password == "" ||
+		!strings.EqualFold(strings.TrimSpace(req.ConfirmEmail), c.Email) {
+		writeErr(w, http.StatusBadRequest, "请提供当前密码并输入完整邮箱确认")
+		return
+	}
+	u, _, err := s.store.GetUserByEmail(r.Context(), c.Email)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "账户验证失败")
+		return
+	}
+	ok, err := auth.VerifyPassword(u.PasswordHash, req.Password)
+	if err != nil || !ok {
+		writeErr(w, http.StatusUnauthorized, "账户密码错误")
+		return
+	}
+	if u.TotpEnabled && !auth.VerifyTOTP(u.TotpSecret, strings.TrimSpace(req.TOTPCode)) {
+		writeErr(w, http.StatusUnauthorized, "动态验证码错误")
+		return
+	}
+	if err := s.store.DeleteOwnAccount(r.Context(), u.ID); err != nil {
+		if errors.Is(err, store.ErrLastAdmin) {
+			writeErr(w, http.StatusConflict, "最后一个有效管理员账户不能注销")
+			return
+		}
+		s.logger.Error("注销账户失败", "user_id", u.ID, "error", err)
+		writeErr(w, http.StatusInternalServerError, "注销账户失败")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // 供其他 handler 取当前用户 ID。

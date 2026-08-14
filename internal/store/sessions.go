@@ -16,20 +16,20 @@ const sessionColumns = `id, user_id, ip, user_agent, device_id, device_name, cli
 
 // UserSession 是已登录会话记录(刷新令牌哈希落库,支持设备列表/远程登出)。
 type UserSession struct {
-	ID          int64      `json:"id"`
-	UserID      int64      `json:"-"`
-	IP          string     `json:"ip"`
-	UserAgent   string     `json:"user_agent"`
-	DeviceID    string     `json:"-"`                          // 前端设备指纹(不返回前端)
-	DeviceName  string     `json:"device_name"`
-	ClientType  string     `json:"client_type"`
-	ClientName  string     `json:"client_name"`
-	OSName      string     `json:"os_name"`
-	Location    string     `json:"location"`
-	CreatedAt   time.Time  `json:"created_at"`
-	LastSeenAt  time.Time  `json:"last_seen_at"`
-	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
-	IsCurrent   bool       `json:"is_current,omitempty"` // 是否为当前请求会话(前端高亮)
+	ID         int64      `json:"id"`
+	UserID     int64      `json:"-"`
+	IP         string     `json:"ip"`
+	UserAgent  string     `json:"user_agent"`
+	DeviceID   string     `json:"-"` // 前端设备指纹(不返回前端)
+	DeviceName string     `json:"device_name"`
+	ClientType string     `json:"client_type"`
+	ClientName string     `json:"client_name"`
+	OSName     string     `json:"os_name"`
+	Location   string     `json:"location"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastSeenAt time.Time  `json:"last_seen_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	IsCurrent  bool       `json:"is_current,omitempty"` // 是否为当前请求会话(前端高亮)
 }
 
 // HashToken 计算刷新令牌的 SHA-256 哈希(不存明文)。
@@ -52,7 +52,7 @@ type DeviceInfo struct {
 // deviceID 非空时按 (user_id, device_id) 去重;为空时回退到 (user_id, ip, user_agent)。
 // 同设备复用已有行,只更新令牌哈希与解析字段;新设备才 INSERT,maxDevices > 0 时若超限则批量撤销最旧会话。
 // 返回值: 会话 + 被驱逐的旧设备数(0=未驱逐)。
-func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash string, dev DeviceInfo, ip, ua string, maxDevices int) (*UserSession, int, error) {
+func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash, accessJTIHash string, dev DeviceInfo, ip, ua string, maxDevices int) (*UserSession, int, error) {
 	// 1) 查找同设备的已有活跃会话
 	var existing UserSession
 	var err error
@@ -79,10 +79,10 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash strin
 	if err == nil {
 		// 同设备复用:更新令牌哈希、活动时间和解析字段
 		_, uErr := s.pool.Exec(ctx, `
-			UPDATE user_sessions SET token_hash = $2, last_seen_at = now(), updated_at = now(), updated_by = $1,
+			UPDATE user_sessions SET token_hash = $2, access_jti_hash = $10, last_seen_at = now(), updated_at = now(), updated_by = $1,
 				ip = $4, device_name = $5, client_type = $6, client_name = $7, os_name = $8, location = $9
 			WHERE id = $3`,
-			userID, tokenHash, existing.ID, ip, dev.DeviceName, dev.ClientType, dev.ClientName, dev.OSName, dev.Location)
+			userID, tokenHash, existing.ID, ip, dev.DeviceName, dev.ClientType, dev.ClientName, dev.OSName, dev.Location, accessJTIHash)
 		if uErr != nil {
 			return nil, 0, uErr
 		}
@@ -124,10 +124,10 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash strin
 	var sess UserSession
 	err = s.pool.QueryRow(ctx,
 		fmt.Sprintf(`INSERT INTO user_sessions
-			(user_id, token_hash, ip, user_agent, device_id, device_name, client_type, client_name, os_name, location, created_by, updated_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $1, $1)
+			(user_id, token_hash, access_jti_hash, ip, user_agent, device_id, device_name, client_type, client_name, os_name, location, created_by, updated_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $1, $1)
 			RETURNING %s`, sessionColumns),
-		userID, tokenHash, ip, ua, dev.DeviceID, dev.DeviceName, dev.ClientType, dev.ClientName, dev.OSName, dev.Location).
+		userID, tokenHash, accessJTIHash, ip, ua, dev.DeviceID, dev.DeviceName, dev.ClientType, dev.ClientName, dev.OSName, dev.Location).
 		Scan(scanDest(&sess)...)
 	if err != nil {
 		return nil, 0, err
@@ -160,14 +160,28 @@ func (s *Store) TouchSession(ctx context.Context, tokenHash string) {
 
 // RotateSessionToken 刷新令牌轮换:用新令牌哈希替换旧哈希(旧令牌立即失效)。
 // 返回是否命中一个活跃会话(未命中表示会话已撤销,调用方应拒绝刷新)。
-func (s *Store) RotateSessionToken(ctx context.Context, oldHash, newHash string) (bool, error) {
+func (s *Store) RotateSessionToken(ctx context.Context, oldHash, newHash, accessJTIHash string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE user_sessions SET token_hash = $2, last_seen_at = now(), updated_at = now()
-		WHERE token_hash = $1 AND revoked_at IS NULL AND NOT is_deleted`, oldHash, newHash)
+		UPDATE user_sessions SET token_hash = $2, access_jti_hash = $3, last_seen_at = now(), updated_at = now()
+		WHERE token_hash = $1 AND revoked_at IS NULL AND NOT is_deleted`, oldHash, newHash, accessJTIHash)
 	if err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// AccessSessionValid validates an access token against an active session and active user.
+func (s *Store) AccessSessionValid(ctx context.Context, userID int64, accessJTIHash string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM user_sessions sess
+			JOIN users u ON u.id = sess.user_id
+			WHERE sess.user_id = $1 AND sess.access_jti_hash = $2
+			  AND sess.revoked_at IS NULL AND NOT sess.is_deleted
+			  AND u.is_active AND NOT u.is_deleted
+		)`, userID, accessJTIHash).Scan(&ok)
+	return ok, err
 }
 
 // ListSessions 列出用户的活跃会话(不含已撤销)。

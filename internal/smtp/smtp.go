@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mawtemail/mawtemail/internal/auth"
 	"github.com/mawtemail/mawtemail/internal/metrics"
 )
 
@@ -143,6 +144,7 @@ type Server struct {
 	CheckGreylist       GreylistChecker                                       // 非空时,未认证会话的 RCPT 做灰名单判定
 	CheckEnvelopeSender func(ctx context.Context, username, from string) bool // 非空时,认证会话的 MAIL FROM 校验发件人归属(返回 false 以 553 拒绝)
 	Metrics             *metrics.Registry                                     // 非空时记录收发量指标
+	AuthLimiter         *auth.LoginLimiter
 
 	authGuard *authGuard    // AUTH 防爆破(按 IP 失败锁定),ListenAndServe 时初始化
 	connSem   chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
@@ -387,7 +389,7 @@ func (s *session) handleHELO(host string) error {
 
 	lines := []string{s.server.Hostname + " Hello " + host}
 	lines = append(lines, "PIPELINING", "8BITMIME")
-	if s.server.Auth != nil {
+	if s.server.Auth != nil && s.isTLS() {
 		lines = append(lines, "AUTH PLAIN LOGIN")
 	}
 	lines = append(lines, fmt.Sprintf("SIZE %d", MaxMessageSize))
@@ -442,17 +444,15 @@ func (s *session) handleAuth(arg string) error {
 		s.reply(503, "Already authenticated")
 		return nil
 	}
+	if !s.isTLS() {
+		s.reply(538, "Encryption required for requested authentication mechanism")
+		return nil
+	}
 	// 按 IP 防爆破:锁定中直接拒绝(统一 535 响应,不暴露锁定状态)
 	ip := ""
 	if s.remoteIP != nil {
 		ip = s.remoteIP.String()
 	}
-	if s.server.authGuard != nil && s.server.authGuard.blocked(ip, time.Now()) {
-		s.logger.Warn("SMTP AUTH 已被锁定,拒绝", "remote", s.conn.RemoteAddr().String())
-		s.reply(535, "Authentication credentials invalid")
-		return nil
-	}
-
 	method, rest := splitCommand(arg)
 	var username, password string
 	var err error
@@ -510,20 +510,26 @@ func (s *session) handleAuth(arg string) error {
 		s.reply(501, "Invalid authentication credentials format")
 		return nil
 	}
+	limitKey := auth.LoginLimitKey(ip, username)
+	if s.server.AuthLimiter != nil && !s.server.AuthLimiter.Allow(limitKey, time.Now()) {
+		s.logger.Warn("SMTP AUTH 已被锁定,拒绝", "remote", s.conn.RemoteAddr().String())
+		s.reply(535, "Authentication credentials invalid")
+		return nil
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ok, err := s.server.Auth(ctx, username, password)
 	if err != nil || !ok {
-		if s.server.authGuard != nil {
-			s.server.authGuard.fail(ip, time.Now())
+		if s.server.AuthLimiter != nil {
+			s.server.AuthLimiter.Failure(limitKey, time.Now())
 		}
 		s.logger.Warn("SMTP 认证失败", "user", username, "remote", s.conn.RemoteAddr().String())
 		s.reply(535, "Authentication credentials invalid")
 		return nil
 	}
-	if s.server.authGuard != nil {
-		s.server.authGuard.clear(ip)
+	if s.server.AuthLimiter != nil {
+		s.server.AuthLimiter.Success(limitKey)
 	}
 
 	s.authenticated = true

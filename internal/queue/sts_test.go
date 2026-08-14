@@ -18,20 +18,27 @@ import (
 )
 
 func TestMTASTSRecord(t *testing.T) {
-	if m, err := mtaSTSRecord("v=STSv1; id=20260101T000000; mode=enforce"); err != nil || m != "enforce" {
-		t.Fatalf("enforce 解析失败: m=%q err=%v", m, err)
+	if id, err := mtaSTSRecord("v=STSv1; id=20260101T000000"); err != nil || id != "20260101T000000" {
+		t.Fatalf("discovery record parse failed: id=%q err=%v", id, err)
 	}
-	if m, err := mtaSTSRecord("v=STSv1; mode=testing"); err != nil || m != "testing" {
-		t.Fatalf("testing 解析失败: m=%q err=%v", m, err)
-	}
-	if m, err := mtaSTSRecord("v=STSv1; mode=none"); err != nil || m != "none" {
-		t.Fatalf("none 解析失败: m=%q err=%v", m, err)
+	if _, err := mtaSTSRecord("v=STSv1; mode=enforce"); err == nil {
+		t.Error("record without id must fail")
 	}
 	if _, err := mtaSTSRecord("v=spf1 +all"); err == nil {
 		t.Error("非 MTA-STS 记录应报错")
 	}
-	if _, err := mtaSTSRecord("v=STSv1; mode=weird"); err == nil {
-		t.Error("未知模式应报错")
+	if _, err := mtaSTSRecord("v=STSv2; id=x"); err == nil {
+		t.Error("unknown version must fail")
+	}
+}
+
+func TestParseMTASTSPolicy(t *testing.T) {
+	p, err := parseMTASTSPolicy([]byte("version: STSv1\r\nmode: enforce\r\nmx: mx1.example.com\r\nmax_age: 86400\r\n"))
+	if err != nil || p.Mode != "enforce" || p.MaxAge != 86400 || len(p.MX) != 1 {
+		t.Fatalf("policy parse failed: p=%+v err=%v", p, err)
+	}
+	if _, err := parseMTASTSPolicy([]byte("version: STSv1\nmode: enforce\nmax_age: 1\n")); err == nil {
+		t.Error("enforce policy without mx must fail")
 	}
 }
 

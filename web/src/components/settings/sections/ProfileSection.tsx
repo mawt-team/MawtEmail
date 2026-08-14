@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Download, Trash2, MonitorSmartphone, Monitor, Smartphone, Tablet, Globe, LogOut, Info, History, ShieldCheck, AlertTriangle } from "lucide-react";
-import { Avatar, Button, Card, Input, Pagination, toast } from "@/components/ui";
+import { Avatar, Button, Card, Input, Modal, Pagination, PasswordInput, toast } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 import { api, type Me } from "@/api/client";
@@ -56,6 +56,7 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
   const locale = lang === "zh" ? "zh-CN" : "en-US";
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
+  const clearAuth = useAuthStore((s) => s.clear);
   const [name, setName] = useState(user?.display_name || "");
   const [avatar, setAvatar] = useState("");
   const [quota, setQuota] = useState<{ used_bytes: number; quota_bytes: number } | null>(null);
@@ -73,6 +74,11 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
   }[]>([]);
   const [auditPage, setAuditPage] = useState(1);
   const [auditTotal, setAuditTotal] = useState(0);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteTOTP, setDeleteTOTP] = useState("");
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   // 同步显示名(auth store 刷新后)
   useEffect(() => {
@@ -183,6 +189,23 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
       });
   }
 
+  async function deleteAccount() {
+    if (!user || deleting) return;
+    setDeleting(true);
+    try {
+      await api.delWithBody<void>("/me", {
+        password: deletePassword,
+        totp_code: deleteTOTP,
+        confirm_email: deleteConfirmEmail,
+      });
+      clearAuth();
+      window.location.assign("/");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("profile.delete_failed"));
+      setDeleting(false);
+    }
+  }
+
   const pct = quota && quota.quota_bytes > 0 ? quota.used_bytes / quota.quota_bytes : 0;
   const visibleSessions = sessions.slice((sessionPage - 1) * ACTIVITY_PAGE_SIZE, sessionPage * ACTIVITY_PAGE_SIZE);
 
@@ -245,6 +268,55 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
           <Download className="size-3.5" /> {t("profile.export_mbox")}
         </Button>
       </Card>
+
+      <Card>
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-danger">
+          <AlertTriangle className="size-4" /> {t("profile.delete_account")}
+        </div>
+        <p className="mb-3 mt-1 text-xs leading-relaxed text-ink-400">{t("profile.delete_account_hint")}</p>
+        <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+          <Trash2 className="size-3.5" /> {t("profile.delete_account_action")}
+        </Button>
+      </Card>
+
+      {deleteOpen && (
+        <Modal
+          open={deleteOpen}
+          title={t("profile.delete_confirm_title")}
+          onClose={() => {
+            if (!deleting) setDeleteOpen(false);
+          }}
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" disabled={deleting} onClick={() => setDeleteOpen(false)}>{t("common.cancel")}</Button>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={deleting || !deletePassword || deleteConfirmEmail.trim().toLowerCase() !== user?.email.toLowerCase()}
+                onClick={() => void deleteAccount()}
+              >
+                {t("profile.delete_confirm_action")}
+              </Button>
+            </div>
+          )}
+        >
+          <p className="mb-4 text-xs leading-relaxed text-ink-300">{t("profile.delete_confirm_message")}</p>
+          <div className="space-y-3">
+            <label className="block text-xs text-ink-300">
+              <span className="mb-1 block">{t("profile.current_password")}</span>
+              <PasswordInput value={deletePassword} autoComplete="current-password" onChange={(e) => setDeletePassword(e.target.value)} />
+            </label>
+            <label className="block text-xs text-ink-300">
+              <span className="mb-1 block">{t("profile.totp_optional")}</span>
+              <Input value={deleteTOTP} inputMode="numeric" autoComplete="one-time-code" maxLength={8} onChange={(e) => setDeleteTOTP(e.target.value)} />
+            </label>
+            <label className="block text-xs text-ink-300">
+              <span className="mb-1 block">{t("profile.confirm_email").replace("{email}", user?.email || "")}</span>
+              <Input value={deleteConfirmEmail} autoComplete="off" onChange={(e) => setDeleteConfirmEmail(e.target.value)} />
+            </label>
+          </div>
+        </Modal>
+      )}
 
       {/* 已登录设备(会话管理) */}
       <Card>

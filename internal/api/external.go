@@ -73,6 +73,17 @@ type externalAccountRequest struct {
 	Folder   string `json:"folder"`
 }
 
+type externalAccountUpdateRequest struct {
+	Provider *string `json:"provider"`
+	Host     *string `json:"host"`
+	Port     *int    `json:"port"`
+	UseTLS   *bool   `json:"use_tls"`
+	Username *string `json:"username"`
+	Password *string `json:"password"`
+	Enabled  *bool   `json:"enabled"`
+	Folder   *string `json:"folder"`
+}
+
 // handleCreateExternalAccount 添加外部邮箱账号(密码加密存储)。
 func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Request) {
 	var req externalAccountRequest
@@ -108,6 +119,10 @@ func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Requ
 			req.Port = 993
 		}
 	}
+	if req.Port < 1 || req.Port > 65535 || !s.canMoveTo(r, req.Folder) && req.Folder != "" {
+		writeErr(w, http.StatusBadRequest, "端口或目标文件夹无效")
+		return
+	}
 	if err := fetch.ValidateEndpoint(r.Context(), req.Host, req.Port, s.cfg.SMTP.Hostname); err != nil {
 		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
 		return
@@ -142,7 +157,7 @@ func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "无效的账号 ID")
 		return
 	}
-	var req externalAccountRequest
+	var req externalAccountUpdateRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
@@ -154,8 +169,8 @@ func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	enc := ""
-	if req.Password != "" {
-		enc, err = store.EncryptPassword(s.cfg.Auth.JWTSecret, req.Password)
+	if req.Password != nil && *req.Password != "" {
+		enc, err = store.EncryptPassword(s.cfg.Auth.JWTSecret, *req.Password)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "加密密码失败")
 			return
@@ -165,32 +180,44 @@ func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Requ
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	folder := req.Folder
-	if folder == "" {
-		folder = existing.Folder
+	folder := existing.Folder
+	if req.Folder != nil {
+		folder = strings.TrimSpace(*req.Folder)
 	}
-	host := req.Host
-	if host == "" {
-		host = existing.Host
+	host := existing.Host
+	if req.Host != nil {
+		host = strings.TrimSpace(*req.Host)
 	}
-	username := req.Username
-	if username == "" {
-		username = existing.Username
+	username := existing.Username
+	if req.Username != nil {
+		username = strings.TrimSpace(*req.Username)
 	}
-	port := req.Port
-	if port == 0 {
-		port = existing.Port
+	port := existing.Port
+	if req.Port != nil {
+		port = *req.Port
 	}
-	provider := req.Provider
-	if provider == "" {
-		provider = existing.Provider
+	provider := existing.Provider
+	if req.Provider != nil {
+		provider = strings.ToLower(strings.TrimSpace(*req.Provider))
+	}
+	useTLS := existing.UseTLS
+	if req.UseTLS != nil {
+		useTLS = *req.UseTLS
+	}
+	if provider != "pop3" && provider != "imap" {
+		writeErr(w, http.StatusBadRequest, "协议仅支持 pop3/imap")
+		return
+	}
+	if host == "" || username == "" || port < 1 || port > 65535 || folder == "" || !s.canMoveTo(r, folder) {
+		writeErr(w, http.StatusBadRequest, "外部账户参数无效")
+		return
 	}
 	if err := fetch.ValidateEndpoint(r.Context(), host, port, s.cfg.SMTP.Hostname); err != nil {
 		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
 		return
 	}
 	if err := s.store.UpdateExternalAccount(r.Context(), uid, uid, id, &store.ExternalAccount{
-		Provider: provider, Host: host, Port: port, UseTLS: req.UseTLS,
+		Provider: provider, Host: host, Port: port, UseTLS: useTLS,
 		Username: username, PasswordEnc: enc, Enabled: enabled, Folder: folder,
 	}); err != nil {
 		writeErr(w, http.StatusInternalServerError, "更新外部账号失败")

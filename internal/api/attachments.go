@@ -31,6 +31,9 @@ func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
 		return
 	}
+	if !s.requireMailUnlock(w, r, m.ID) {
+		return
+	}
 	raw, err := s.rawMessage(r, m)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "邮件文件不存在")
@@ -61,6 +64,9 @@ func (s *Server) handleDownloadAllAttachments(w http.ResponseWriter, r *http.Req
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
+		return
+	}
+	if !s.requireMailUnlock(w, r, m.ID) {
 		return
 	}
 	raw, err := s.rawMessage(r, m)
@@ -110,6 +116,17 @@ func (s *Server) handleDownloadBatchAttachments(w http.ResponseWriter, r *http.R
 	if len(body.IDs) == 0 {
 		writeErr(w, http.StatusBadRequest, "未选择邮件")
 		return
+	}
+
+	for _, id := range body.IDs {
+		m, err := s.store.GetMail(r.Context(), currentUserID(r), id)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "邮件不存在")
+			return
+		}
+		if !s.requireMailUnlock(w, r, m.ID) {
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/zip")
@@ -174,6 +191,9 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
+		return
+	}
+	if !s.requireMailUnlock(w, r, m.ID) {
 		return
 	}
 	raw, err := s.rawMessage(r, m)

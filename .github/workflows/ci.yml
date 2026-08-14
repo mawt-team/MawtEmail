@@ -19,6 +19,17 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      - name: Repository safety checks
+        shell: bash
+        run: |
+          if git grep -n -I -E 'mawt[.]cc|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'; then
+            echo "Forbidden domain or private key material found"
+            exit 1
+          fi
+          test "$(git ls-files 'migrations/*.sql' | wc -l)" -ge 50
+          duplicates=$(git ls-files 'migrations/*.sql' | sed -E 's#^.*/([0-9]{3})_.*#\1#' | sort | uniq -d | grep -Ev '^(021|022|043|055|057|061|067)$' || true)
+          test -z "$duplicates" || { echo "Duplicate migration numbers: $duplicates"; exit 1; }
+
       # 前端产物需先构建并拷贝到 internal/web/dist(go:embed 依赖,目录不入库)
       - name: Frontend install & build
         working-directory: web
@@ -33,6 +44,16 @@ jobs:
 
       - name: Admin console install & build
         working-directory: admin
+        run: |
+          npm ci
+          npm run build
+
+      - name: Admin tests
+        working-directory: admin
+        run: npm test -- --run
+
+      - name: Website install & build
+        working-directory: website
         run: |
           npm ci
           npm run build
@@ -58,4 +79,7 @@ jobs:
 
       - name: Vitest
         working-directory: web
-        run: npm test
+        run: npm test -- --run
+
+      - name: Docker build
+        run: docker build -t mawtemail-ci .

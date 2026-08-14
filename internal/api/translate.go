@@ -112,6 +112,9 @@ func (s *Server) handleTranslateMail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")
 		return
 	}
+	if !s.requireMailUnlock(w, r, m.ID) {
+		return
+	}
 	text := m.BodyText
 	if strings.TrimSpace(text) == "" {
 		writeErr(w, http.StatusBadRequest, "该邮件没有可翻译的文本")

@@ -72,3 +72,25 @@ func (s *Store) CheckMailLockRules(ctx context.Context, userID int64, value stri
 			))`, userID, value).Scan(&exists)
 	return exists, err
 }
+
+// MailRequiresUnlock checks rules against authoritative mail fields and labels.
+func (s *Store) MailRequiresUnlock(ctx context.Context, userID, mailID int64) (bool, error) {
+	var locked bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM mail_messages m
+			JOIN mail_lock_rules r ON r.user_id = m.user_id AND NOT r.is_deleted
+			WHERE m.id = $2 AND m.user_id = $1 AND NOT m.is_deleted AND (
+				(r.match_type = 'sender' AND lower(r.match_value) = lower(m.from_address))
+				OR (r.match_type = 'subject' AND m.subject ILIKE '%' || r.match_value || '%')
+				OR (r.match_type = 'label' AND EXISTS (
+					SELECT 1 FROM mail_label_links lk
+					JOIN mail_labels l ON l.id = lk.label_id AND NOT l.is_deleted
+					WHERE lk.mail_id = m.id AND NOT lk.is_deleted
+					  AND (r.match_value = l.id::text OR lower(r.match_value) = lower(l.name))
+				))
+			)
+		)`, userID, mailID).Scan(&locked)
+	return locked, err
+}

@@ -5,6 +5,7 @@ config.local.yaml
 
 
 .qoder/
+.cache/
 .claude/
 .codex/
 .workbuddy/
@@ -18,9 +19,6 @@ data/
 docs/
 keys/
 logs/
-migrations/
-/scripts/
-website/
 dist/
 *.exe
 internal/web/dist/

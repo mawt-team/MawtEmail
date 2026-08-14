@@ -104,9 +104,16 @@ func TestSTLS(t *testing.T) {
 		if strings.Contains(line, "STLS") {
 			found = true
 		}
+		if strings.Contains(line, "USER") {
+			t.Fatalf("明文 CAPA 不应通告 USER: %q", line)
+		}
 	}
 	if !found {
 		t.Fatal("CAPA 应通告 STLS")
+	}
+	fmt.Fprintf(conn, "USER user@example.com\r\n")
+	if line, _ := r.ReadString('\n'); !strings.Contains(line, "TLS required") {
+		t.Fatalf("明文 USER 应被拒绝: %q", line)
 	}
 
 	// STLS:先回 +OK,随后立即进入 TLS 握手

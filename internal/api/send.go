@@ -200,6 +200,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "查询要转发的邮件失败")
 			return
 		}
+		if !s.requireMailUnlock(w, r, om.ID) {
+			return
+		}
 		forwardRaw, err = s.rawMessage(r, om)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, "要转发的邮件文件不存在")

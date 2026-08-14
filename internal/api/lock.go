@@ -1,8 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
 )
@@ -126,6 +128,7 @@ func (s *Server) handleLockVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h == "" {
+		s.grantMailUnlock(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
@@ -134,7 +137,57 @@ func (s *Server) handleLockVerify(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "安全锁密码错误")
 		return
 	}
+	s.grantMailUnlock(r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+const mailUnlockTTL = 15 * time.Minute
+
+func unlockGrantKey(r *http.Request) string {
+	c := claimsFrom(r)
+	if c == nil || c.JTI == "" {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s", c.UserID, c.JTI)
+}
+
+func (s *Server) grantMailUnlock(r *http.Request) {
+	key := unlockGrantKey(r)
+	if key == "" {
+		return
+	}
+	s.unlockMu.Lock()
+	s.unlockGrants[key] = time.Now().Add(mailUnlockTTL)
+	s.unlockMu.Unlock()
+}
+
+func (s *Server) hasMailUnlock(r *http.Request) bool {
+	key := unlockGrantKey(r)
+	if key == "" {
+		return false
+	}
+	now := time.Now()
+	s.unlockMu.Lock()
+	defer s.unlockMu.Unlock()
+	expires, ok := s.unlockGrants[key]
+	if !ok || !expires.After(now) {
+		delete(s.unlockGrants, key)
+		return false
+	}
+	return true
+}
+
+func (s *Server) requireMailUnlock(w http.ResponseWriter, r *http.Request, mailID int64) bool {
+	locked, err := s.store.MailRequiresUnlock(r.Context(), currentUserID(r), mailID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "检查邮件安全规则失败")
+		return false
+	}
+	if locked && !s.hasMailUnlock(r) {
+		writeErr(w, http.StatusLocked, "邮件已锁定,请先验证安全锁")
+		return false
+	}
+	return true
 }
 
 // handleLockClear 关闭安全锁:须校验当前锁密码(忘记密码走 /lock/reset)。

@@ -24,13 +24,14 @@ import (
 
 // Server 是 POP3 服务。
 type Server struct {
-	Addr      string
-	Store     *store.Store
-	Storage   *storage.Storage
-	Logger    *slog.Logger
-	Metrics   *metrics.Registry // 非空时记录登录量指标
-	TLSCert   *tls.Certificate  // 非空时启用 STLS(RFC 2595)
-	TLSConfig *tls.Config       // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
+	AuthLimiter *auth.LoginLimiter
+	Addr        string
+	Store       *store.Store
+	Storage     *storage.Storage
+	Logger      *slog.Logger
+	Metrics     *metrics.Registry // 非空时记录登录量指标
+	TLSCert     *tls.Certificate  // 非空时启用 STLS(RFC 2595)
+	TLSConfig   *tls.Config       // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
 }
 
 // ListenAndServe 监听并服务 POP3 连接,直到 ctx 取消。
@@ -69,6 +70,14 @@ type item struct {
 func isTLSConn(conn net.Conn) bool {
 	_, ok := conn.(*tls.Conn)
 	return ok
+}
+
+func pop3RemoteHost(conn net.Conn) string {
+	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err == nil {
+		return host
+	}
+	return conn.RemoteAddr().String()
 }
 
 // maxLine 限制单行命令长度,防恶意超长行耗尽内存。
@@ -131,7 +140,9 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		case "CAPA":
 			// RFC 2449:能力列表;STLS 仅在证书可用且未启用 TLS 时通告
 			reply("+OK Capability list follows")
-			_, _ = w.WriteString("USER\r\n")
+			if isTLSConn(conn) {
+				_, _ = w.WriteString("USER\r\n")
+			}
 			_, _ = w.WriteString("UIDL\r\n")
 			_, _ = w.WriteString("TOP\r\n")
 			_, _ = w.WriteString("IMPLEMENTATION MawtEmail\r\n")
@@ -176,19 +187,41 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 			items, deleted, authed = nil, nil, false
 
 		case "USER":
+			if !isTLSConn(conn) {
+				reply("-ERR TLS required before authentication")
+				continue
+			}
 			user = strings.ToLower(strings.TrimSpace(arg))
 			reply("+OK user accepted")
 
 		case "PASS":
+			if !isTLSConn(conn) {
+				reply("-ERR TLS required before authentication")
+				continue
+			}
+			key := auth.LoginLimitKey(pop3RemoteHost(conn), user)
+			if s.AuthLimiter != nil && !s.AuthLimiter.Allow(key, time.Now()) {
+				reply("-ERR invalid user or password")
+				continue
+			}
 			u, dn, err := s.Store.GetUserByEmail(ctx, user)
 			if err != nil || !u.IsActive {
+				if s.AuthLimiter != nil {
+					s.AuthLimiter.Failure(key, time.Now())
+				}
 				reply("-ERR invalid user or password")
 				continue
 			}
 			ok, verr := auth.VerifyPassword(u.PasswordHash, arg)
 			if verr != nil || !ok {
+				if s.AuthLimiter != nil {
+					s.AuthLimiter.Failure(key, time.Now())
+				}
 				reply("-ERR invalid user or password")
 				continue
+			}
+			if s.AuthLimiter != nil {
+				s.AuthLimiter.Success(key)
 			}
 			// 检查用户是否已开启 POP3 客户端访问
 			if prefs, perr := s.Store.GetUserPrefs(ctx, u.ID); perr == nil && !prefs.Pop3Enabled {
@@ -219,7 +252,8 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		case "STAT":
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			var count int64
 			var size int64
@@ -234,12 +268,14 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		case "LIST":
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			if arg != "" {
 				n, perr := strconv.Atoi(arg)
 				if perr != nil || n < 1 || n > len(items) || deleted[n-1] {
-					reply("-ERR no such message"); continue
+					reply("-ERR no such message")
+					continue
 				}
 				reply(fmt.Sprintf("+OK %d %d", n, items[n-1].size))
 				continue
@@ -263,12 +299,14 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		case "UIDL":
 			// RFC 1939:带参返回单条唯一标识;无参列出全部(现代客户端靠它增量去重)
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			if arg != "" {
 				n, perr := strconv.Atoi(arg)
 				if perr != nil || n < 1 || n > len(items) || deleted[n-1] {
-					reply("-ERR no such message"); continue
+					reply("-ERR no such message")
+					continue
 				}
 				reply(fmt.Sprintf("+OK %d %s", n, items[n-1].uid))
 				continue
@@ -286,23 +324,28 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		case "TOP":
 			// RFC 1939:输出头部 + 空行 + 正文前 N 行(N=0 只输出头)
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			fields := strings.Fields(arg)
 			if len(fields) != 2 {
-				reply("-ERR syntax: TOP msg lines"); continue
+				reply("-ERR syntax: TOP msg lines")
+				continue
 			}
 			n, perr := strconv.Atoi(fields[0])
 			if perr != nil || n < 1 || n > len(items) || deleted[n-1] {
-				reply("-ERR no such message"); continue
+				reply("-ERR no such message")
+				continue
 			}
 			lines, lerr := strconv.Atoi(fields[1])
 			if lerr != nil || lines < 0 {
-				reply("-ERR invalid line count"); continue
+				reply("-ERR invalid line count")
+				continue
 			}
 			data, gerr := s.Storage.GetMessage(domainName, localPart, items[n-1].rel)
 			if gerr != nil {
-				reply("-ERR unable to read message"); continue
+				reply("-ERR unable to read message")
+				continue
 			}
 			// 拆分头部与正文(首个空行分隔),分别取行
 			headerEnd := bytes.Index(data, []byte("\r\n\r\n"))
@@ -330,15 +373,18 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		case "RETR":
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			n, perr := strconv.Atoi(arg)
 			if perr != nil || n < 1 || n > len(items) || deleted[n-1] {
-				reply("-ERR no such message"); continue
+				reply("-ERR no such message")
+				continue
 			}
 			data, gerr := s.Storage.GetMessage(domainName, localPart, items[n-1].rel)
 			if gerr != nil {
-				reply("-ERR unable to read message"); continue
+				reply("-ERR unable to read message")
+				continue
 			}
 			reply(fmt.Sprintf("+OK %d octets", len(data)))
 			// 字节填充:行首的 . 变为 ..
@@ -353,11 +399,13 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		case "DELE":
 			if !authed {
-				reply("-ERR not authenticated"); continue
+				reply("-ERR not authenticated")
+				continue
 			}
 			n, perr := strconv.Atoi(arg)
 			if perr != nil || n < 1 || n > len(items) || deleted[n-1] {
-				reply("-ERR no such message"); continue
+				reply("-ERR no such message")
+				continue
 			}
 			deleted[n-1] = true
 			reply("+OK message deleted")

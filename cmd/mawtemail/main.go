@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -309,6 +310,7 @@ func main() {
 	}
 
 	// SMTP 服务:MX 收信(25,无需认证)与客户端提交(587,必须认证)
+	protocolAuthLimiter := auth.NewLoginLimiter()
 	inboundSrv := &smtp.Server{
 		Addr:        cfg.SMTP.InboundAddr,
 		Hostname:    cfg.SMTP.Hostname,
@@ -316,6 +318,7 @@ func main() {
 		Auth:        authenticate,
 		Deliver:     router.Deliver,
 		RequireAuth: false,
+		AuthLimiter: protocolAuthLimiter,
 	}
 	// 入站(MX)对未认证连接做 SPF 校验,结果写入 Received-SPF 头
 	inboundSrv.CheckSPF = func(ctx context.Context, clientIP net.IP, fromDomain string) (string, error) {
@@ -401,6 +404,7 @@ func main() {
 		TLSCert:     tlsCert,
 		TLSConfig:   tlsConfig,
 		RequireAuth: true,
+		AuthLimiter: protocolAuthLimiter,
 	}
 	submitSrv.CheckEnvelopeSender = checkEnvelopeSender
 	inboundSrv.TLSCert = tlsCert
@@ -510,6 +514,7 @@ func main() {
 			TLSConfig:   tlsConfig,
 			ImplicitTLS: true,
 			RequireAuth: true,
+			AuthLimiter: protocolAuthLimiter,
 		}
 		smtpsSrv.CheckEnvelopeSender = checkEnvelopeSender
 		go func() {
@@ -521,7 +526,7 @@ func main() {
 
 	// POP3 客户端收信服务(V2 协议兼容,内部端口;配置证书后支持 STLS)
 	if cfg.SMTP.Pop3Addr != "" {
-		pop3Srv := &pop3.Server{Addr: cfg.SMTP.Pop3Addr, Store: st, Storage: mailStorage, Logger: logger, Metrics: reg, TLSCert: tlsCert, TLSConfig: tlsConfig}
+		pop3Srv := &pop3.Server{Addr: cfg.SMTP.Pop3Addr, Store: st, Storage: mailStorage, Logger: logger, Metrics: reg, TLSCert: tlsCert, TLSConfig: tlsConfig, AuthLimiter: protocolAuthLimiter}
 		go func() {
 			if err := pop3Srv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
 				slog.Error("POP3 服务退出", "error", err)
@@ -532,15 +537,16 @@ func main() {
 	// IMAP 客户端收发信服务(V2 协议兼容,内部端口;配置证书后支持 STARTTLS)
 	if cfg.SMTP.ImapAddr != "" {
 		imapSrv := &imap.Server{
-			Addr:      cfg.SMTP.ImapAddr,
-			Store:     st,
-			Storage:   mailStorage,
-			Bus:       bus,
-			Logger:    logger,
-			Auth:      authenticate,
-			Metrics:   reg,
-			TLSCert:   tlsCert,
-			TLSConfig: tlsConfig,
+			Addr:        cfg.SMTP.ImapAddr,
+			Store:       st,
+			Storage:     mailStorage,
+			Bus:         bus,
+			Logger:      logger,
+			Auth:        authenticate,
+			Metrics:     reg,
+			TLSCert:     tlsCert,
+			TLSConfig:   tlsConfig,
+			AuthLimiter: protocolAuthLimiter,
 		}
 		go func() {
 			if err := imapSrv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
@@ -562,6 +568,7 @@ func main() {
 			TLSCert:     tlsCert,
 			TLSConfig:   tlsConfig,
 			ImplicitTLS: true,
+			AuthLimiter: protocolAuthLimiter,
 		}
 		go func() {
 			if err := imapsSrv.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
@@ -1060,8 +1067,8 @@ func min(a, b int) int {
 	return b
 }
 
-// bootstrapDefaultAdmin 首次部署引导:主域下没有任何用户时,自动创建
-// admin@主域 默认管理员(随机强密码打印到日志),保证部署后立即可登录。
+// bootstrapDefaultAdmin only creates the first administrator when an explicit
+// environment-provided bootstrap secret is available. Credentials are never logged.
 // 主域为空或已有用户时跳过,绝不覆盖已有账号。
 func bootstrapDefaultAdmin(ctx context.Context, st *store.Store, cfg *config.Config) error {
 	if cfg.Server.PrimaryDomain == "" {
@@ -1078,9 +1085,13 @@ func bootstrapDefaultAdmin(ctx context.Context, st *store.Store, cfg *config.Con
 	if len(users) > 0 {
 		return nil // 已有用户,不自动创建
 	}
-	password, err := auth.GeneratePassword(16)
-	if err != nil {
-		return fmt.Errorf("生成随机密码: %w", err)
+	password := os.Getenv("MAWT_BOOTSTRAP_ADMIN_PASSWORD")
+	if password == "" {
+		slog.Warn("未创建首次部署管理员:请设置 MAWT_BOOTSTRAP_ADMIN_PASSWORD 后重新启动")
+		return nil
+	}
+	if len(password) < 12 {
+		return errors.New("MAWT_BOOTSTRAP_ADMIN_PASSWORD 至少需要 12 个字符")
 	}
 	hash, err := auth.HashPassword(password)
 	if err != nil {
@@ -1097,8 +1108,6 @@ func bootstrapDefaultAdmin(ctx context.Context, st *store.Store, cfg *config.Con
 	}); err != nil {
 		return fmt.Errorf("创建默认管理员: %w", err)
 	}
-	slog.Warn("FIRST_RUN_ADMIN_CREDENTIALS 首次部署管理员凭据(请立即登录、绑定信任邮箱并修改密码)",
-		"email", "admin@"+cfg.Server.PrimaryDomain,
-		"password", password)
+	slog.Info("首次部署管理员已创建,请立即绑定信任邮箱并更换密码", "email", "admin@"+cfg.Server.PrimaryDomain)
 	return nil
 }

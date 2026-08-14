@@ -28,8 +28,8 @@ type Claims struct {
 	UserID    int64  `json:"uid"`
 	Email     string `json:"email"`
 	IsAdmin   bool   `json:"admin,omitempty"`
-	TokenType string `json:"typ"` // access / refresh
-	ExpiresAt int64  `json:"exp"` // Unix 秒
+	TokenType string `json:"typ"`           // access / refresh
+	ExpiresAt int64  `json:"exp"`           // Unix 秒
 	JTI       string `json:"jti,omitempty"` // 随机令牌 ID(区分会话/防重放)
 }
 
@@ -77,11 +77,15 @@ func randomJTI() (string, error) {
 
 // IssuePair 签发访问令牌 + 刷新令牌。
 func (i *Issuer) IssuePair(userID int64, email string, isAdmin bool) (access, refresh string, err error) {
-	access, err = i.Sign(Claims{UserID: userID, Email: email, IsAdmin: isAdmin, TokenType: "access"})
+	jti, err := randomJTI()
 	if err != nil {
 		return "", "", err
 	}
-	refresh, err = i.Sign(Claims{UserID: userID, Email: email, TokenType: "refresh"})
+	access, err = i.Sign(Claims{UserID: userID, Email: email, IsAdmin: isAdmin, TokenType: "access", JTI: jti})
+	if err != nil {
+		return "", "", err
+	}
+	refresh, err = i.Sign(Claims{UserID: userID, Email: email, IsAdmin: isAdmin, TokenType: "refresh", JTI: jti})
 	return access, refresh, err
 }
 
@@ -128,11 +132,15 @@ func (i *Issuer) RefreshPair(refresh string) (access, newRefresh string, err err
 	if c.TokenType != "refresh" {
 		return "", "", ErrInvalidToken
 	}
-	access, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "access"})
+	jti, err := randomJTI()
 	if err != nil {
 		return "", "", err
 	}
-	newRefresh, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, TokenType: "refresh"})
+	access, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "access", JTI: jti})
+	if err != nil {
+		return "", "", err
+	}
+	newRefresh, err = i.Sign(Claims{UserID: c.UserID, Email: c.Email, IsAdmin: c.IsAdmin, TokenType: "refresh", JTI: jti})
 	return access, newRefresh, err
 }
 

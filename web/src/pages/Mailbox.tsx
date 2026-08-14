@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, BellRing, Settings2, Paperclip, Wand2 } from "lucide-react";
 import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
@@ -17,12 +17,13 @@ import MailList, { type MailAction } from "@/components/MailList";
 import { MailFilterBar, type FilterTab, type FilterAction, type FilterMenuItem, type FilterConfigButton } from "@/components/MailFilterBar";
 import MailView from "@/components/MailView";
 import Compose from "@/components/Compose";
-import Contacts from "@/components/Contacts";
-import Calendar from "@/components/Calendar";
+const Contacts = lazy(() => import("@/components/Contacts"));
+const Calendar = lazy(() => import("@/components/Calendar"));
 import Tasks from "@/components/Tasks";
 import CloudFiles from "@/components/CloudFiles";
 import TrackingMails from "@/components/TrackingMails";
-import SettingsCenter, { type SettingsCat } from "@/components/settings/SettingsCenter";
+const SettingsCenter = lazy(() => import("@/components/settings/SettingsCenter"));
+import type { SettingsCat } from "@/components/settings/SettingsCenter";
 import TrustedEmailSettings from "@/components/settings/TrustedEmailSettings";
 
 const FOLDER_LABELS: Record<string, string> = {
@@ -2008,6 +2009,7 @@ export default function Mailbox() {
           </>
         )}
 
+        <Suspense fallback={<div className="flex-1" />}>
         {module === "contacts" && (
           <div className="flex-1 overflow-hidden bg-ink-950">
             <Contacts
@@ -2062,10 +2064,13 @@ export default function Mailbox() {
             <TrackingMails onOpenMail={(id) => { setModule("mail"); setSelectedId(id); }} />
           </div>
         )}
+        </Suspense>
       </div>
 
       {settingsCat && (
-        <SettingsCenter initial={settingsCat} initialAccount={settingsInitialAccount} onClose={() => { setSettingsCat(null); setSettingsInitialAccount(undefined); }} />
+        <Suspense fallback={<div className="fixed inset-0 z-40" />}>
+          <SettingsCenter initial={settingsCat} initialAccount={settingsInitialAccount} onClose={() => { setSettingsCat(null); setSettingsInitialAccount(undefined); }} />
+        </Suspense>
       )}
 
       {/* 撤回二次确认(投递前可撤) */}

@@ -106,6 +106,8 @@ export const api = {
       parse<T>(r)
     ),
   del: (path: string) => request(path, { method: "DELETE" }).then(() => {}),
+  delWithBody: <T>(path: string, body: unknown) =>
+    request(path, { method: "DELETE", body: JSON.stringify(body) }).then((r) => parse<T>(r)),
   // multipart 提交(浏览器自动生成 boundary,不手动设 Content-Type)
   postForm: <T>(path: string, form: FormData) =>
     request(path, { method: "POST", body: form }).then((r) => parse<T>(r)),
