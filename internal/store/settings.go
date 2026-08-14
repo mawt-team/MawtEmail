@@ -126,7 +126,7 @@ func (s *Store) CreateVerifyCode(ctx context.Context, email, code string, purpos
 func (s *Store) ConsumeVerifyCode(ctx context.Context, email, code string, purpose VerifyCodePurpose) (bool, error) {
 	hash := VerifyCodeHash(code)
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE email_verify_codes SET used_at = now(), updated_at = now()
+		UPDATE email_verify_codes SET used_at = now(), updated_by = 0, updated_at = now()
 		WHERE email = $1 AND code_hash = $2 AND purpose = $3
 		  AND used_at IS NULL AND expires_at > now()`, email, hash, string(purpose))
 	if err != nil {

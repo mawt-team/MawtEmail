@@ -217,12 +217,16 @@ export default function IconRail({
                 <>
                   <div className="flex items-center justify-between border-b border-ink-700 px-3 py-2">
                     <span className="text-xs font-semibold text-ink-100">{t("topbar.announcements")}</span>
-                    <button
-                      onClick={markAllAnnouncementsRead}
-                      className="flex items-center gap-1 text-[10px] text-accent-400 hover:text-accent-300 cursor-pointer"
-                    >
-                      <CheckCheck className="size-3" /> {t("topbar.mark_all_read")}
-                    </button>
+                    {unreadAnns.length > 0 ? (
+                      <button
+                        onClick={markAllAnnouncementsRead}
+                        className="flex items-center gap-1 text-[10px] text-accent-400 hover:text-accent-300 cursor-pointer"
+                      >
+                        <CheckCheck className="size-3" /> {t("topbar.mark_all_read")}
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-ink-500">{t("topbar.announcements_empty")}</span>
+                    )}
                   </div>
                   <div className="max-h-56 overflow-y-auto border-b border-ink-700">
                     {announcements.slice(0, 5).map((a) => (
@@ -235,12 +239,13 @@ export default function IconRail({
                             {a.type === "announcement" ? <Megaphone className="size-3.5" /> : a.type === "maintenance" ? <Wrench className="size-3.5" /> : <Info className="size-3.5" />}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs text-ink-200">{a.title}</div>
+                            <div className={cn("truncate text-xs", a.is_read ? "text-ink-400" : "font-medium text-ink-100")}>{a.title}</div>
                             <div className="text-[10px] text-ink-500">
                               {new Date(a.created_at).toLocaleDateString(locale)}
                             </div>
                           </div>
-                          {a.is_pinned && <span className="mt-0.5 shrink-0 text-[9px] text-amber-400">{"\u25CF"}</span>}
+                          {!a.is_read && <span className="mt-1 size-1.5 shrink-0 rounded-full bg-accent-500" />}
+                          {a.is_pinned && <span className="mt-0.5 shrink-0 text-[9px] text-amber-400">{"●"}</span>}
                         </button>
                         <button className="ml-auto mt-1 text-ink-500 hover:text-danger" title={t("common.delete")} onClick={() => deleteAnnouncement(a.id)}><Trash2 className="size-3" /></button>
                         {expandedAnn === a.id && (

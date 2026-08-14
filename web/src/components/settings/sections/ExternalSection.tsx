@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2, RefreshCw, Globe } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, Input, PasswordInput, Select, Switch, toast } from "@/components/ui";
+import { Button, Card, ConfirmModal, Input, PasswordInput, Select, Switch, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 // 外部邮箱账号(参考网易多账号聚合)
@@ -32,6 +32,7 @@ export default function ExternalPage() {
     folder: "inbox",
   });
   const [busy, setBusy] = useState(false);
+  const [delId, setDelId] = useState<number | null>(null);
   const [extLimits, setExtLimits] = useState<{ max_external_accounts: number; external_account_count: number }>({ max_external_accounts: 0, external_account_count: 0 });
 
   async function load() {
@@ -74,9 +75,8 @@ export default function ExternalPage() {
     }
   }
 
-  // 删除账号
-  async function remove(id: number) {
-    if (!window.confirm(t("external.delete_confirm"))) return;
+  // 删除账号(二次确认后执行)
+  async function doRemove(id: number) {
     try {
       await api.del(`/external-accounts/${id}`);
       await load();
@@ -143,7 +143,7 @@ export default function ExternalPage() {
                   <RefreshCw className="size-3.5" />
                 </button>
                 <button
-                  onClick={() => void remove(a.id)}
+                  onClick={() => setDelId(a.id)}
                   title={t("common.delete")}
                   className="rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
                 >
@@ -218,6 +218,22 @@ export default function ExternalPage() {
           </Button>
         </div>
       </Card>
+
+      {/* 删除账号二次确认 */}
+      {delId !== null && (
+        <ConfirmModal
+          title={t("common.delete")}
+          message={t("external.delete_confirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => {
+            const id = delId;
+            setDelId(null);
+            void doRemove(id);
+          }}
+          onClose={() => setDelId(null)}
+        />
+      )}
     </>
   );
 }

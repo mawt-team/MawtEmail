@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -41,9 +42,11 @@ type Issuer struct {
 	refreshSecret []byte // 刷新令牌签名密钥
 }
 
-// NewIssuer 创建令牌签发器。refreshSecret 为空时回退使用访问密钥(兼容旧配置)。
+// NewIssuer 创建令牌签发器。refreshSecret 为空时回退使用访问密钥(兼容旧配置),
+// 并发出启动告警:生产环境应配置独立刷新密钥,否则访问令牌密钥泄露即等价于刷新令牌密钥泄露。
 func NewIssuer(accessSecret, refreshSecret string) *Issuer {
 	if refreshSecret == "" {
+		slog.Warn("refresh_secret 未配置,刷新令牌回退使用访问令牌密钥;生产环境应配置独立密钥")
 		refreshSecret = accessSecret
 	}
 	return &Issuer{secret: []byte(accessSecret), refreshSecret: []byte(refreshSecret)}

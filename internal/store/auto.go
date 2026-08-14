@@ -28,7 +28,8 @@ func (s *Store) GetUserPrefs(ctx context.Context, userID int64) (*domain.UserPre
 		       thread_aggregate_enabled, show_sender_avatar, promo_aggregate_enabled,
 		       mark_read_after_open, show_quick_folders,
 		       folder_visibility, show_large_attachments,
-		       imap_enabled, pop3_enabled, thread_default_expanded, account_default_collapsed
+		       imap_enabled, pop3_enabled, thread_default_expanded, account_default_collapsed,
+		       organize_auto_filter_important, organize_auto_classify_label
 		FROM user_prefs WHERE user_id = $1 AND NOT is_deleted`, userID).
 		Scan(&p.UserID, &p.AutoReplyEnabled, &p.AutoReplySubject, &p.AutoReplyBody,
 			&p.ForwardEnabled, &p.ForwardAddress, &p.ArchiveEnabled, &p.ArchiveDays,
@@ -45,7 +46,8 @@ func (s *Store) GetUserPrefs(ctx context.Context, userID int64) (*domain.UserPre
 			&p.ThreadAggregateEnabled, &p.ShowSenderAvatar, &p.PromoAggregateEnabled,
 			&p.MarkReadAfterOpen, &p.ShowQuickFolders,
 			&p.FolderVisibility, &p.ShowLargeAttachments,
-			&p.ImapEnabled, &p.Pop3Enabled, &p.ThreadDefaultExpanded, &p.AccountDefaultCollapsed)
+			&p.ImapEnabled, &p.Pop3Enabled, &p.ThreadDefaultExpanded, &p.AccountDefaultCollapsed,
+			&p.OrganizeAutoFilterImportant, &p.OrganizeAutoClassifyLabel)
 	if err == pgx.ErrNoRows {
 		return &domain.UserPrefs{UserID: userID, ListDensity: "compact", ReplyPrefix: "language",
 			QuotaWarnPercent: 90, ComposeFontSize: 14, UndoSendSeconds: 10,
@@ -81,10 +83,11 @@ func (s *Store) UpsertUserPrefs(ctx context.Context, actor int64, p *domain.User
 		                        mark_read_after_open, show_quick_folders,
 		                        folder_visibility, show_large_attachments,
 		                        imap_enabled, pop3_enabled, thread_default_expanded, account_default_collapsed,
+		                        organize_auto_filter_important, organize_auto_classify_label,
 		                        created_by, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
 		        $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47,
-		        $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63)
+		        $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65)
 		ON CONFLICT (user_id) DO UPDATE SET
 			auto_reply_enabled = EXCLUDED.auto_reply_enabled,
 			auto_reply_subject = EXCLUDED.auto_reply_subject,
@@ -146,6 +149,8 @@ func (s *Store) UpsertUserPrefs(ctx context.Context, actor int64, p *domain.User
 			pop3_enabled             = EXCLUDED.pop3_enabled,
 			thread_default_expanded  = EXCLUDED.thread_default_expanded,
 			account_default_collapsed = EXCLUDED.account_default_collapsed,
+			organize_auto_filter_important = EXCLUDED.organize_auto_filter_important,
+			organize_auto_classify_label   = EXCLUDED.organize_auto_classify_label,
 			updated_by         = EXCLUDED.updated_by,
 			updated_at         = now(),
 			is_deleted         = FALSE,
@@ -167,7 +172,8 @@ func (s *Store) UpsertUserPrefs(ctx context.Context, actor int64, p *domain.User
 		p.MarkReadAfterOpen, p.ShowQuickFolders,
 		p.FolderVisibility, p.ShowLargeAttachments,
 		p.ImapEnabled, p.Pop3Enabled, p.ThreadDefaultExpanded, p.AccountDefaultCollapsed,
-		actor, actor) // $63=updated_by(占位符共 63 个)
+		p.OrganizeAutoFilterImportant, p.OrganizeAutoClassifyLabel,
+		actor, actor) // $65=updated_by(占位符共 65 个)
 	return err
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { X, Plus, Trash2, GripVertical } from "lucide-react";
 import { api, type MailLabel } from "@/api/client";
-import { Button, Input, Select, Switch, toast, cn } from "@/components/ui";
+import { Button, ConfirmModal, Input, Select, Switch, toast, cn } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { useDragResize } from "@/lib/useDragResize";
 import { useModalBack } from "@/lib/useModalBack";
@@ -31,6 +31,7 @@ export default function IncomingRulesModal({
   useModalBack(onClose);
 
   const [rules, setRules] = useState<FilterRule[]>([]);
+  const [delId, setDelId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
     field: "from" as string,
@@ -100,8 +101,7 @@ export default function IncomingRulesModal({
     }
   }
 
-  async function remove(id: number) {
-    if (!window.confirm(`${t("common.delete")}?`)) return;
+  async function doRemove(id: number) {
     try {
       await api.del(`/filters/${id}`);
       await load();
@@ -174,7 +174,7 @@ export default function IncomingRulesModal({
                 <span className="min-w-0 flex-1 truncate text-ink-200" title={ruleSummary(r)}>
                   {ruleSummary(r)}
                 </span>
-                <button onClick={() => remove(r.id)} className="shrink-0 text-ink-400 hover:text-danger cursor-pointer" title={t("common.delete")}>
+                <button onClick={() => setDelId(r.id)} className="shrink-0 text-ink-400 hover:text-danger cursor-pointer" title={t("common.delete")}>
                   <Trash2 className="size-3.5" />
                 </button>
               </div>
@@ -309,6 +309,22 @@ export default function IncomingRulesModal({
               <Plus className="size-3.5" /> {t("income.add")}
             </Button>
           </div>
+        )}
+
+        {/* 删除规则二次确认 */}
+        {delId !== null && (
+          <ConfirmModal
+            title={t("common.delete")}
+            message={t("common.confirm_delete")}
+            confirmLabel={t("common.confirm")}
+            cancelLabel={t("common.cancel")}
+            onConfirm={() => {
+              const id = delId;
+              setDelId(null);
+              void doRemove(id);
+            }}
+            onClose={() => setDelId(null)}
+          />
         )}
 
         {dlg.handles}

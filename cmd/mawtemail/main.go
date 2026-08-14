@@ -474,7 +474,10 @@ func main() {
 
 	// 自动归档任务:每小时按用户策略把收件箱旧邮件移入归档文件夹
 	go autoArchiveLoop(ctx, st, mailStorage, logger)
-	go autoTrashPurgeLoop(ctx, st, mailStorage, logger)
+	// 垃圾清理唯一入口:垃圾箱按用户策略(trash_auto_purge_days / trash_retention_days,
+	// 关闭则不清理),垃圾邮件按全局 limits.spam_retention_days(0=禁用)。
+	// 固定 30 天清理已移除,不再覆盖用户的垃圾箱保留策略。
+	go autoTrashPurgeLoop(ctx, st, mailStorage, cfg.Limits.SpamRetentionDays, logger)
 
 	// 外部邮箱代收:每 15 分钟拉取启用账号的新邮件
 	// 注入自动化钩子:外部代收邮件与本地投递共用过滤规则/自动回复/自动转发
@@ -484,9 +487,6 @@ func main() {
 
 	// 日历事件提醒:每 30 秒检查到点提醒并经事件总线推送(SSE)
 	go calendarReminderLoop(ctx, st, bus, logger)
-
-	// 垃圾箱/垃圾邮件自动清理:每 6 小时删除超过 30 天的邮件并释放配额
-	go trashCleanupLoop(ctx, st, mailStorage, logger)
 
 	// 云附件过期清理:每日删除过期文件与登记
 	go cloudCleanupLoop(ctx, st, mailStorage, logger)
@@ -621,45 +621,37 @@ func healthHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
 
-// trashCleanupLoop 每 6 小时清理垃圾箱/垃圾邮件中超过 30 天的邮件(物理删除 + 释放配额)。
-func trashCleanupLoop(ctx context.Context, st *store.Store, s *storage.Storage, logger *slog.Logger) {
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
+// runSpamPurge 清理所有用户垃圾邮件文件夹中超过 spamDays 天的邮件(物理删除 + 释放配额)。
+// 与垃圾箱不同,垃圾邮件没有用户级保留策略,由全局 limits.spam_retention_days 统一控制。
+func runSpamPurge(ctx context.Context, st *store.Store, s *storage.Storage, spamDays int, logger *slog.Logger) {
+	if spamDays <= 0 {
+		return
+	}
+	cutoff := time.Now().AddDate(0, 0, -spamDays)
 	for {
-		select {
-		case <-ctx.Done():
+		msgs, err := st.ListFolderExpired(ctx, "spam", cutoff, 500)
+		if err != nil {
+			logger.Warn("查询待清理垃圾邮件失败", "error", err)
 			return
-		case now := <-ticker.C:
-			cutoff := now.Add(-30 * 24 * time.Hour)
-			for _, folder := range []string{"trash", "spam"} {
-				for {
-					msgs, err := st.ListFolderExpired(ctx, folder, cutoff, 500)
-					if err != nil {
-						logger.Warn("查询待清理邮件失败", "folder", folder, "error", err)
-						break
-					}
-					if len(msgs) == 0 {
-						break
-					}
-					for _, m := range msgs {
-						domainName, u, err := st.GetUserWithDomain(ctx, m.UserID)
-						if err != nil {
-							// 用户不存在时只软删索引,跳过 Maildir 清理
-							_ = st.DeleteMail(ctx, 0, m.UserID, m.ID)
-							continue
-						}
-						_ = s.DeleteMessage(domainName, u.LocalPart, m.MaildirRel)
-						if err := st.DeleteMail(ctx, 0, m.UserID, m.ID); err != nil {
-							logger.Warn("清理邮件索引失败", "id", m.ID, "error", err)
-							continue
-						}
-						_ = st.AdjustUsedBytes(ctx, 0, m.UserID, -m.SizeBytes)
-					}
-					if len(msgs) < 500 {
-						break
-					}
-				}
+		}
+		if len(msgs) == 0 {
+			return
+		}
+		for _, m := range msgs {
+			if domainName, u, err := st.GetUserWithDomain(ctx, m.UserID); err == nil {
+				_ = s.DeleteMessage(domainName, u.LocalPart, m.MaildirRel)
+			} else {
+				// 用户不存在时只软删索引,跳过 Maildir 清理
+				logger.Warn("垃圾邮件用户不存在,仅软删索引", "id", m.ID, "error", err)
 			}
+			if err := st.DeleteMail(ctx, 0, m.UserID, m.ID); err != nil {
+				logger.Warn("清理垃圾邮件索引失败", "id", m.ID, "error", err)
+				continue
+			}
+			_ = st.AdjustUsedBytes(ctx, 0, m.UserID, -m.SizeBytes)
+		}
+		if len(msgs) < 500 {
+			return
 		}
 	}
 }
@@ -823,9 +815,10 @@ func runAutoArchive(ctx context.Context, st *store.Store, ms *storage.Storage, l
 	}
 }
 
-// autoTrashPurgeLoop 每日执行一次垃圾箱自动清理:按用户策略(trash_auto_purge_days)
-// 物理删除垃圾箱中超过阈值天数的邮件并释放配额(系统操作,操作人 0)。
-func autoTrashPurgeLoop(ctx context.Context, st *store.Store, ms *storage.Storage, logger *slog.Logger) {
+// autoTrashPurgeLoop 每日执行一次垃圾清理(唯一策略入口):
+// 垃圾箱按用户策略(trash_auto_purge_days / trash_retention_days)物理删除并释放配额(系统操作,操作人 0);
+// 垃圾邮件按全局 limits.spam_retention_days(0=禁用)。
+func autoTrashPurgeLoop(ctx context.Context, st *store.Store, ms *storage.Storage, spamRetentionDays int, logger *slog.Logger) {
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for {
@@ -834,6 +827,7 @@ func autoTrashPurgeLoop(ctx context.Context, st *store.Store, ms *storage.Storag
 			return
 		case <-ticker.C:
 			runTrashPurge(ctx, st, ms, logger)
+			runSpamPurge(ctx, st, ms, spamRetentionDays, logger)
 		}
 	}
 }

@@ -77,5 +77,6 @@ limits:
   cloud_quota_bytes: 0                  # 单用户云空间总配额;0=不限
   max_devices: 0                        # 单用户并发登录设备数;0=不限
   mail_recovery_days: 30                  # 彻底删除后的可恢复天数;0=立即物理删除
+  spam_retention_days: 30                 # 垃圾邮件文件夹全局保留天数(超过即物理删除);0=禁用自动清理(垃圾箱保留天数由用户设置决定)
 
 migrations_dir: "./migrations"

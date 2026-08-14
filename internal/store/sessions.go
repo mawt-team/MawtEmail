@@ -108,7 +108,7 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash, acce
 		if count >= maxDevices {
 			evicted = count - maxDevices + 1
 			if _, err := s.pool.Exec(ctx,
-				`UPDATE user_sessions SET revoked_at = now(), updated_at = now()
+				`UPDATE user_sessions SET revoked_at = now(), updated_by = 0, updated_at = now()
 				 WHERE id IN (
 					SELECT id FROM user_sessions
 					WHERE user_id = $1 AND revoked_at IS NULL AND NOT is_deleted
@@ -151,10 +151,10 @@ func (s *Store) SessionValid(ctx context.Context, tokenHash string) (bool, error
 	return ok, err
 }
 
-// TouchSession 更新会话最近活动时间(刷新成功时调用,幂等)。
+// TouchSession 更新会话最近活动时间(刷新成功时调用,幂等;系统操作,操作人 0)。
 func (s *Store) TouchSession(ctx context.Context, tokenHash string) {
 	_, _ = s.pool.Exec(ctx, `
-		UPDATE user_sessions SET last_seen_at = now(), updated_at = now()
+		UPDATE user_sessions SET last_seen_at = now(), updated_by = 0, updated_at = now()
 		WHERE token_hash = $1 AND NOT is_deleted`, tokenHash)
 }
 
@@ -288,7 +288,7 @@ func (s *Store) CleanupExcessSessions(ctx context.Context, defaultMaxDevices int
 				GROUP BY u.id, u.max_devices
 				HAVING COUNT(s.id) > u.max_devices
 			)
-			UPDATE user_sessions SET revoked_at = now(), updated_at = now()
+			UPDATE user_sessions SET revoked_at = now(), updated_by = 0, updated_at = now()
 			WHERE id IN (
 				SELECT s.id
 				FROM user_sessions s
@@ -324,7 +324,7 @@ func (s *Store) CleanupExcessSessions(ctx context.Context, defaultMaxDevices int
 			GROUP BY e.user_id, e.max_dev
 			HAVING COUNT(s.id) > e.max_dev
 		)
-		UPDATE user_sessions SET revoked_at = now(), updated_at = now()
+		UPDATE user_sessions SET revoked_at = now(), updated_by = 0, updated_at = now()
 		WHERE id IN (
 			SELECT s.id
 			FROM user_sessions s

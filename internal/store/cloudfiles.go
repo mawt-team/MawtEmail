@@ -259,10 +259,10 @@ func (s *Store) ListExpiredCloudFiles(ctx context.Context, now time.Time, limit 
 	return out, rows.Err()
 }
 
-// IncrementCloudDownload 累计云附件下载次数。
+// IncrementCloudDownload 累计云附件下载次数(系统自动行为,操作人 0)。
 func (s *Store) IncrementCloudDownload(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE cloud_files SET download_count = download_count + 1, updated_at = now()
+		`UPDATE cloud_files SET download_count = download_count + 1, updated_by = 0, updated_at = now()
 		 WHERE id = $1 AND NOT is_deleted`, id)
 	return err
 }

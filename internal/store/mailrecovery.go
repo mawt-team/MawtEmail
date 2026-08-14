@@ -141,9 +141,9 @@ func (s *Store) ListExpiredRecovery(ctx context.Context, before time.Time, limit
 	return out, rows.Err()
 }
 
-// ClearMailPurged 清空 purged_at(文件已物理删除后调用,使该行退出可恢复列表)。
+// ClearMailPurged 清空 purged_at(文件已物理删除后调用,使该行退出可恢复列表;系统操作,操作人 0)。
 func (s *Store) ClearMailPurged(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE mail_messages SET purged_at = NULL, updated_at = now() WHERE id = $1`, id)
+		`UPDATE mail_messages SET purged_at = NULL, updated_by = 0, updated_at = now() WHERE id = $1`, id)
 	return err
 }

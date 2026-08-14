@@ -49,6 +49,9 @@ type LimitsConfig struct {
 	MaxDevices int `yaml:"max_devices"`
 	// MailRecoveryDays 彻底删除后的可恢复天数(邮件误删恢复);0=不保留,立即物理删除。
 	MailRecoveryDays int `yaml:"mail_recovery_days"`
+	// SpamRetentionDays 垃圾邮件文件夹全局保留天数(超过即物理删除);0=禁用自动清理。
+	// 垃圾箱保留天数由用户策略(trash_auto_purge_days / trash_retention_days)决定,此处只管垃圾邮件。
+	SpamRetentionDays int `yaml:"spam_retention_days"`
 }
 
 // TranslateConfig 配置邮件翻译服务(默认关闭,配置后前端显示翻译按钮)。
@@ -249,6 +252,7 @@ func defaultConfig() *Config {
 			CloudQuotaBytes:       0,
 			MaxDevices:            0,
 			MailRecoveryDays:      30,
+			SpamRetentionDays:     30,
 		},
 		MigrationsDir: "./migrations",
 	}
@@ -313,7 +317,8 @@ func (c *Config) applyEnv() {
 	set("LIMIT_CLOUD_MAX_FILE_BYTES", func(v string) { c.Limits.CloudMaxFileBytes = atoi64Or(v, c.Limits.CloudMaxFileBytes) })
 	set("LIMIT_CLOUD_QUOTA_BYTES", func(v string) { c.Limits.CloudQuotaBytes = atoi64Or(v, c.Limits.CloudQuotaBytes) })
 	set("LIMIT_MAX_DEVICES", func(v string) { c.Limits.MaxDevices = atoiOr(v, c.Limits.MaxDevices) })
-	set("LIMIT_MAIL_RECOVERY_DAYS", func(v string) { c.Limits.MailRecoveryDays = atoiOr(v, c.Limits.MailRecoveryDays) })
+		set("LIMIT_MAIL_RECOVERY_DAYS", func(v string) { c.Limits.MailRecoveryDays = atoiOr(v, c.Limits.MailRecoveryDays) })
+		set("LIMIT_SPAM_RETENTION_DAYS", func(v string) { c.Limits.SpamRetentionDays = atoiOr(v, c.Limits.SpamRetentionDays) })
 }
 
 func atoi64Or(v string, def int64) int64 {

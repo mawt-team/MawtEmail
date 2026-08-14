@@ -401,7 +401,13 @@ func (r *Router) saveToInbox(ctx context.Context, domain string, u *domain.User,
 		return "", err
 	}
 	if err := r.indexMail(ctx, domain, u.LocalPart, folder, rel, data); err != nil {
-		r.logger.Warn("写入邮件索引失败", "to", u.LocalPart+"@"+domain, "error", err)
+		// 补偿:索引失败则删除已写文件并回滚配额预扣(defer 已登记),返回错误
+		// 让 SMTP 回复 451 临时失败,发件方重试;否则文件占用配额但界面/IMAP 不可见。
+		if delErr := r.storage.DeleteMessage(domain, u.LocalPart, rel); delErr != nil {
+			r.logger.Warn("回滚已写邮件文件失败", "to", u.LocalPart+"@"+domain, "error", delErr)
+		}
+		r.logger.Warn("写入邮件索引失败,已回滚投递", "to", u.LocalPart+"@"+domain, "error", err)
+		return "", err
 	}
 	reserved = false // 预扣保留为最终用量,不再重复累加
 	r.logger.Info("本地投递成功",
@@ -496,7 +502,8 @@ func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *doma
 	}
 	filters, _ := r.store.ListFilters(ctx, u.ID, 0)
 	rules, _ := r.store.ListActiveAutoRules(ctx, u.ID)
-	if !prefs.AutoReplyEnabled && !prefs.ForwardEnabled && len(filters) == 0 && len(rules) == 0 {
+	needOrganize := prefs.OrganizeAutoFilterImportant || prefs.OrganizeAutoClassifyLabel
+	if !prefs.AutoReplyEnabled && !prefs.ForwardEnabled && len(filters) == 0 && len(rules) == 0 && !needOrganize {
 		return
 	}
 
@@ -572,7 +579,8 @@ func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *doma
 	}
 
 	// 过滤规则(条件:from/subject/to/cc/bcc/size_larger;动作:read/star/trash/move/label/snooze)
-	if len(filters) > 0 {
+	// 与整理偏好(自动筛选重要邮件/自动分类打标)共用解析结果与索引行,任一需要即进入
+	if len(filters) > 0 || needOrganize {
 		meta, _ := mailparse.Parse(data)
 		if meta == nil {
 			return
@@ -580,6 +588,12 @@ func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *doma
 		m, err := r.store.GetMailByRel(ctx, u.ID, rel)
 		if err != nil {
 			return
+		}
+		// 整理:收到新邮件时自动筛选重要邮件(仅收件箱;星标联系人或发件方高优先级 → 自动红旗)
+		if prefs.OrganizeAutoFilterImportant && m.Folder == "inbox" && !m.Important &&
+			autoImportantHit(meta.Priority, r.store.HasStarredContact(ctx, u.ID, meta.FromAddress)) {
+			yes := true
+			_ = r.store.SetMailFlags(ctx, 0, u.ID, m.ID, &yes, nil, nil)
 		}
 		ccAddr := meta.CcAddresses // 用解析后的地址列表,不信任原始 Cc 头文本
 		for _, f := range filters {
@@ -627,6 +641,10 @@ func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *doma
 					}
 				}
 			case "label":
+				// 整理总开关:关闭时来信不自动套用 label 规则(手动打标不受影响)
+				if !prefs.OrganizeAutoClassifyLabel {
+					continue
+				}
 				if id, perr := strconv.ParseInt(f.Value, 10, 64); perr == nil && id > 0 {
 					_, _ = r.store.SetMailLabels(ctx, 0, u.ID, m.ID, []int64{id})
 				}
@@ -638,6 +656,12 @@ func (r *Router) ApplyAutomation(ctx context.Context, domainName string, u *doma
 			}
 		}
 	}
+}
+
+// autoImportantHit 判定来信是否应被整理「自动筛选重要邮件」标红旗:
+// 发件方标记高优先级(X-Priority 1-2 / Priority: urgent)或发件人是用户星标联系人。
+func autoImportantHit(senderPriority, starredContact bool) bool {
+	return senderPriority || starredContact
 }
 
 // saveToSent 为本地发件人保存已发送副本并写入索引。
@@ -670,7 +694,13 @@ func (r *Router) saveToSent(ctx context.Context, from string, data []byte) {
 		return
 	}
 	if err := r.indexMail(ctx, domainName, u.LocalPart, "sent", rel, data); err != nil {
-		r.logger.Warn("写入发件索引失败", "from", from, "error", err)
+		// 补偿:索引失败则删除已写文件并回滚配额,发件箱留底与收件箱投递同等待遇,
+		// 不留"文件占用配额但界面/IMAP 不可见"的孤儿副本。
+		if delErr := r.storage.DeleteMessage(domainName, u.LocalPart, rel); delErr != nil {
+			r.logger.Warn("回滚发件箱副本文件失败", "from", from, "error", delErr)
+		}
+		_ = r.store.AdjustUsedBytes(ctx, 0, u.ID, -int64(len(data)))
+		r.logger.Warn("写入发件索引失败,已回滚留底", "from", from, "error", err)
 	}
 }
 

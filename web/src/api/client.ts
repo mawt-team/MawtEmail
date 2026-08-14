@@ -441,6 +441,7 @@ export interface MailList {
   name: string; // 群显示名
   announcement: string; // 群公告(群主维护,成员可见)
   join_approval_required?: boolean;
+  rename_by_manager_only?: boolean; // 仅群主/群管理员可修改群聊名称
   member_count?: number; // 有效成员数(列表查询返回)
   is_active: boolean;
   created_at: string;

@@ -380,6 +380,8 @@ func (s *Server) protectedRoutes() http.Handler {
 	mux.HandleFunc("POST /api/v1/mail-lists/{id}/members", s.handleAddMyMailListMember)
 	mux.HandleFunc("POST /api/v1/mail-lists/{id}/invitations", s.handleCreateMailListInvitation)
 	mux.HandleFunc("PATCH /api/v1/mail-lists/{id}/members/{memberId}/role", s.handleSetMailListMemberRole)
+	mux.HandleFunc("PUT /api/v1/mail-lists/{id}/admins", s.handleSetMyMailListAdmins)
+	mux.HandleFunc("POST /api/v1/mail-lists/{id}/transfer", s.handleTransferMyMailList)
 	mux.HandleFunc("DELETE /api/v1/mail-lists/{id}/members/{memberId}", s.handleRemoveMyMailListMember)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/settings", s.handleGetMyMailListSettings)
 	mux.HandleFunc("PUT /api/v1/mail-lists/{id}/settings", s.handleUpdateMyMailListSettings)
@@ -502,6 +504,14 @@ func logMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// CSP:自研净化器过滤邮件 HTML 后的兜底防线。script/object 完全禁用;
+		// style 允许内联(邮件正文内联样式+React 内联样式);img 允许 http(s)/data(远程图片与头像);
+		// connect 同源(API/SSE);frame 同源(附件 PDF 预览)。
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data: blob: https: http:; connect-src 'self'; "+
+				"font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; "+
+				"base-uri 'self'; form-action 'self'; frame-src 'self'")
 		start := time.Now()
 		defer func() {
 			if v := recover(); v != nil {

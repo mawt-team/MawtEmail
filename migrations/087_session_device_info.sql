@@ -1,4 +1,4 @@
--- 067_session_device_info.sql:登录设备增强(设备指纹 + 客户端解析 + 地理位置)。
+-- 087_session_device_info.sql:登录设备增强(设备指纹 + 客户端解析 + 地理位置)。(历史编号 067,重命名以消除重复编号)
 
 -- 1) 新增列:设备指纹、自动设备名、客户端解析、地理位置
 ALTER TABLE user_sessions

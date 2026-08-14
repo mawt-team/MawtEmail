@@ -137,9 +137,9 @@ func (s *Store) ListDueTaskReminders(ctx context.Context, now time.Time, limit i
 	return out, rows.Err()
 }
 
-// MarkTaskRemindSent 标记任务提醒已推送(防重复)。
+// MarkTaskRemindSent 标记任务提醒已推送(防重复;系统操作,操作人 0)。
 func (s *Store) MarkTaskRemindSent(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE tasks SET remind_sent = TRUE, updated_at = now() WHERE id = $1 AND NOT is_deleted`, id)
+		`UPDATE tasks SET remind_sent = TRUE, updated_by = 0, updated_at = now() WHERE id = $1 AND NOT is_deleted`, id)
 	return err
 }

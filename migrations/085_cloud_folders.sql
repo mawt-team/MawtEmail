@@ -1,4 +1,4 @@
--- 057_cloud_folders.sql:云文件文件夹架构。
+-- 085_cloud_folders.sql:云文件文件夹架构。(历史编号 057,重命名以消除重复编号)
 -- 支持用户在云空间中创建文件夹归类文件;文件夹支持嵌套(parent_id),一期前端按一级+面包屑展示。
 
 CREATE TABLE IF NOT EXISTS cloud_folders (

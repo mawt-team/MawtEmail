@@ -476,6 +476,8 @@ export default function Mailbox() {
   const shortcutDlg = useDragResize({ minW: 260, minH: 160 });
   // 撤回待发任务的二次确认
   const [confirmWithdraw, setConfirmWithdraw] = useState<number | null>(null);
+  // 全部删除(I35)二次确认
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   // 列宽拖拽(账户列 180–360、列表列 300–640,持久化)
   const accountCol = useColWidth("account", 250, 180, 360);
   const listCol = useColWidth("list", 400, 300, 640);
@@ -1005,13 +1007,7 @@ export default function Mailbox() {
       }
       case "delete_all": {
         // 全部删除(I35):删除当前视图全部邮件(服务端展开,二次确认)
-        if (!window.confirm(t("list.delete_all_confirm"))) break;
-        batchMutation.mutate({
-          ids: [], action: "delete", view_all: true, view: actualFolder(folder),
-          external_id: scopeExternalId,
-          unread: quick.unread, important: quick.important, has_attach: quick.attach, at_me: quick.atme,
-          recent_type: recentType,
-        });
+        setConfirmDeleteAll(true);
         break;
       }
       case "print": {
@@ -1569,6 +1565,7 @@ export default function Mailbox() {
         key: "organize",
         icon: <Wand2 className="size-3.5" />,
         label: t("list.organize"),
+        active: autoFilterImportant || autoClassifyLabel,
         menu: [
           { key: "auto_filter_important", label: t("list.organize_auto_filter_important"), checked: autoFilterImportant, onClick: toggleAutoFilterImportant },
           { key: "auto_classify_label", label: t("list.organize_auto_classify_label"), checked: autoClassifyLabel, onClick: toggleAutoClassifyLabel },
@@ -2093,6 +2090,26 @@ export default function Mailbox() {
             setConfirmWithdraw(null);
           }}
           onClose={() => setConfirmWithdraw(null)}
+        />
+      )}
+
+      {/* 全部删除二次确认 */}
+      {confirmDeleteAll && (
+        <ConfirmModal
+          title={t("list.delete_all")}
+          message={t("list.delete_all_confirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => {
+            setConfirmDeleteAll(false);
+            batchMutation.mutate({
+              ids: [], action: "delete", view_all: true, view: actualFolder(folder),
+              external_id: scopeExternalId,
+              unread: quick.unread, important: quick.important, has_attach: quick.attach, at_me: quick.atme,
+              recent_type: recentType,
+            });
+          }}
+          onClose={() => setConfirmDeleteAll(false)}
         />
       )}
 

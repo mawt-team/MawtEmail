@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
+	"github.com/mawtemail/mawtemail/internal/store"
 )
 
 // handleEvents 以 Server-Sent Events 向已认证用户推送实时事件(如新邮件)。
@@ -28,6 +29,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.issuer.Verify(token)
 	if err != nil || !auth.IsAccessToken(claims) {
 		writeErr(w, http.StatusUnauthorized, "访问令牌无效")
+		return
+	}
+	// 会话撤销校验(与普通 API 一致):远程登出/禁用账号后,旧访问令牌不得继续订阅实时事件
+	valid, err := s.store.AccessSessionValid(r.Context(), claims.UserID, store.HashToken(claims.JTI))
+	if err != nil || !valid {
+		writeErr(w, http.StatusUnauthorized, "会话已失效,请重新登录")
 		return
 	}
 	uid := claims.UserID

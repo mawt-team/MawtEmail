@@ -82,6 +82,27 @@ func TestIsDNSBLSpam(t *testing.T) {
 	}
 }
 
+func TestAutoImportantHit(t *testing.T) {
+	tests := []struct {
+		name     string
+		priority bool
+		starred  bool
+		want     bool
+	}{
+		{"发件方高优先级命中", true, false, true},
+		{"星标联系人命中", false, true, true},
+		{"双命中", true, true, true},
+		{"均不命中", false, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := autoImportantHit(tt.priority, tt.starred); got != tt.want {
+				t.Fatalf("autoImportantHit(%v, %v) = %v, want %v", tt.priority, tt.starred, got, tt.want)
+			}
+		})
+	}
+}
+
 // 编译期验证:Router 依赖的 store/storage 类型可实例化(防止签名漂移)。
 var _ = (*Router)(nil)
 var _ = storage.New

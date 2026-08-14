@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, PenLine, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, SlidePanel, toast, Avatar } from "@/components/ui";
+import { Button, Card, ConfirmModal, SlidePanel, toast, Avatar } from "@/components/ui";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
@@ -15,6 +15,7 @@ export default function SignaturePage() {
   const [sigs, setSigs] = useState<SignatureItem[]>([]);
   const [editing, setEditing] = useState<SignatureItem | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [delSig, setDelSig] = useState<SignatureItem | null>(null);
 
   async function load() {
     const r = await api.get<SignatureItem[]>("/signatures");
@@ -57,8 +58,7 @@ export default function SignaturePage() {
     }
   }
 
-  async function remove(s: SignatureItem) {
-    if (!window.confirm(t("signature.delete_confirm"))) return;
+  async function doRemove(s: SignatureItem) {
     try {
       await api.del(`/signatures/${s.id}`);
       await load();
@@ -107,7 +107,7 @@ export default function SignaturePage() {
                 key={s.id}
                 sig={s}
                 onEdit={() => startEdit(s)}
-                onDelete={() => remove(s)}
+                onDelete={() => setDelSig(s)}
                 onSetDefault={(scene, v) => setDefault(s, scene, v)}
               />
             ))}
@@ -128,6 +128,22 @@ export default function SignaturePage() {
             onCancel={() => setEditing(null)}
           />
         </SlidePanel>
+      )}
+
+      {/* 删除签名二次确认 */}
+      {delSig && (
+        <ConfirmModal
+          title={`${t("common.delete")} ${delSig.name}`}
+          message={t("signature.delete_confirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => {
+            const s = delSig;
+            setDelSig(null);
+            void doRemove(s);
+          }}
+          onClose={() => setDelSig(null)}
+        />
       )}
     </>
   );

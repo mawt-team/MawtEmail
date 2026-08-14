@@ -1,4 +1,4 @@
--- 021_search_filters.sql:高级搜索过滤条件(V5 路线图)。
+-- 081_search_filters.sql:高级搜索过滤条件(V5 路线图)。(历史编号 021,重命名以消除重复编号)
 -- 1) mail_messages 增加 has_attachment(是否含附件),供搜索按「有无附件」过滤;
 --    虚拟视图(未读/星标)查询补部分索引。
 

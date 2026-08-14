@@ -1,4 +1,4 @@
--- 022_notify_prefs.sql:新邮件通知偏好持久化(V5 路线图)。
+-- 082_notify_prefs.sql:新邮件通知偏好持久化(V5 路线图)。(历史编号 022,重命名以消除重复编号)
 -- 通知开关从 localStorage 迁移到服务端 UserPrefs,多端同步。
 
 ALTER TABLE user_prefs ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT FALSE;

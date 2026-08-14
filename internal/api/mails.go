@@ -471,13 +471,23 @@ func (s *Server) handleUpdateMail(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "移动邮件文件失败")
 			return
 		}
+		// 反向补偿:后续任一 DB 更新失败时把文件移回原目录,
+		// 避免留下“索引旧路径 + 文件新位置”的不一致(界面/IMAP 读不到文件)。
+		rollbackFile := func() {
+			if _, bErr := s.storage.MoveMessage(domainName, u.LocalPart, newRel, maildirFolderOf(m.MaildirRel)); bErr != nil {
+				s.logger.Warn("回滚邮件文件移动失败", "id", id, "error", bErr)
+			}
+		}
 		updated, err := s.store.MoveMail(r.Context(), uid, uid, id, req.Folder)
 		if err != nil {
+			rollbackFile()
 			writeErr(w, http.StatusInternalServerError, "更新邮件失败")
 			return
 		}
 		updated.MaildirRel = newRel
 		if err := s.store.UpdateMaildirRel(r.Context(), uid, uid, id, newRel); err != nil {
+			// 路径未同步:文件移回原位,使 folder 与文件实际位置保持一致
+			rollbackFile()
 			s.logger.Warn("同步邮件路径失败", "id", id, "error", err)
 		}
 		writeJSON(w, http.StatusOK, s.toListView([]store.MailMessage{*updated}, nil)[0])
@@ -1085,6 +1095,15 @@ func truncate(s string, n int) string {
 func maildirName(rel string) string {
 	if i := strings.LastIndex(rel, "/"); i >= 0 {
 		return rel[i+1:]
+	}
+	return rel
+}
+
+// maildirFolderOf 取 Maildir 相对路径的目录段(如 "new/abc" → "new"),
+// 供文件移动失败时反向补偿(MoveMessage 的 toFolder 参数)。
+func maildirFolderOf(rel string) string {
+	if i := strings.Index(rel, "/"); i > 0 {
+		return rel[:i]
 	}
 	return rel
 }

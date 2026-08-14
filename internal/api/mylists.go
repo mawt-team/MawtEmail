@@ -180,6 +180,25 @@ func (s *Server) requireListOwner(w http.ResponseWriter, r *http.Request, id int
 	return l, true
 }
 
+// requireListManager 校验当前用户是群主或群管理员,否则返回 false 并已写错误响应。
+func (s *Server) requireListManager(w http.ResponseWriter, r *http.Request, id int64) (*store.MailList, bool) {
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return nil, false
+	}
+	uid := currentUserID(r)
+	if l.OwnerID == uid {
+		return l, true
+	}
+	ok, err := s.store.IsListManager(r.Context(), id, uid)
+	if err != nil || !ok {
+		writeErr(w, http.StatusForbidden, "仅群主或群管理员可执行该操作")
+		return nil, false
+	}
+	return l, true
+}
+
 // handleListMailListRequests 返回邮件群的加入申请(群主管理)。
 func (s *Server) handleListMailListRequests(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -187,7 +206,7 @@ func (s *Server) handleListMailListRequests(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
 		return
 	}
-	if _, ok := s.requireListOwner(w, r, id); !ok {
+	if _, ok := s.requireListManager(w, r, id); !ok {
 		return
 	}
 	rs, err := s.store.ListJoinRequests(r.Context(), id)
@@ -210,7 +229,7 @@ func (s *Server) handleReviewMailListRequest(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "无效的申请 ID")
 		return
 	}
-	if _, ok := s.requireListOwner(w, r, id); !ok {
+	if _, ok := s.requireListManager(w, r, id); !ok {
 		return
 	}
 	var req struct {
@@ -413,8 +432,99 @@ func (s *Server) handleDeleteMyMailList(w http.ResponseWriter, r *http.Request) 
 
 // ─── 邮件群「微信群化」:群信息/成员添加/个性化设置/@提醒/清空与删除群聊 ───
 
-// handleUpdateMyMailList 修改群名称与公告(群主权限)。
+// handleUpdateMyMailList 修改群名称/公告/改名权限开关/入群审核开关。
+// 权限:群名与公告默认成员可改;开启 rename_by_manager_only 或含管理项时仅群主/群管理员。
 func (s *Server) handleUpdateMyMailList(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	l, err := s.store.GetMailListByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "邮件群不存在")
+		return
+	}
+	uid := currentUserID(r)
+	manager, mErr := s.store.IsListManager(r.Context(), id, uid)
+	if mErr != nil {
+		writeErr(w, http.StatusInternalServerError, "查询权限失败")
+		return
+	}
+	var req struct {
+		Name                 *string `json:"name"`
+		Announcement         *string `json:"announcement"`
+		JoinApprovalRequired *bool   `json:"join_approval_required"`
+		RenameByManagerOnly  *bool   `json:"rename_by_manager_only"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
+		return
+	}
+	if req.Name != nil && len(*req.Name) > 100 {
+		writeErr(w, http.StatusBadRequest, "群名称过长")
+		return
+	}
+	if req.Announcement != nil && len(*req.Announcement) > 2000 {
+		writeErr(w, http.StatusBadRequest, "群公告过长")
+		return
+	}
+	// 非管理身份时须为群成员
+	if !manager {
+		email, eErr := s.store.GetUserEmail(r.Context(), uid)
+		if eErr != nil || !s.isListMember(r, id, email) {
+			writeErr(w, http.StatusForbidden, "仅群成员可修改群信息")
+			return
+		}
+	}
+	// 群公告仅群主/群管理员可改
+	if req.Announcement != nil && !manager {
+		writeErr(w, http.StatusForbidden, "仅群主或群管理员可修改群公告")
+		return
+	}
+	// 管理开关(入群审核/改名权限)仅群主/群管理员可操作
+	if (req.JoinApprovalRequired != nil || req.RenameByManagerOnly != nil) && !manager {
+		writeErr(w, http.StatusForbidden, "仅群主或群管理员可修改该设置")
+		return
+	}
+	// 群名:开启「仅群主/群管理员可改名」时仅管理可改;否则成员也可改
+	if req.Name != nil && !manager && l.RenameByManagerOnly {
+		writeErr(w, http.StatusForbidden, "仅群主或群管理员可修改群名称")
+		return
+	}
+	// 群名开关本身仅群主可改(群管理员不能把改名权限开放给全员)
+	if req.RenameByManagerOnly != nil && l.OwnerID != uid {
+		writeErr(w, http.StatusForbidden, "仅群主可修改群名权限开关")
+		return
+	}
+	name, announcement := l.Name, l.Announcement
+	if req.Name != nil {
+		name = strings.TrimSpace(*req.Name)
+	}
+	if req.Announcement != nil {
+		announcement = strings.TrimSpace(*req.Announcement)
+	}
+	if err := s.store.UpdateMailListMeta(r.Context(), uid, id, name, announcement); err != nil {
+		writeErr(w, http.StatusInternalServerError, "修改邮件群信息失败")
+		return
+	}
+	if req.JoinApprovalRequired != nil {
+		if err := s.store.SetListJoinApproval(r.Context(), uid, id, *req.JoinApprovalRequired); err != nil {
+			writeErr(w, http.StatusInternalServerError, "修改入群审核设置失败")
+			return
+		}
+	}
+	if req.RenameByManagerOnly != nil {
+		if err := s.store.SetListRenamePolicy(r.Context(), uid, id, *req.RenameByManagerOnly); err != nil {
+			writeErr(w, http.StatusInternalServerError, "修改群名权限设置失败")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// handleTransferMyMailList 群主转让:群主选择群内指定成员(单个)接任群主。
+func (s *Server) handleTransferMyMailList(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
@@ -424,32 +534,48 @@ func (s *Server) handleUpdateMyMailList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Name                 string `json:"name"`
-		Announcement         string `json:"announcement"`
-		JoinApprovalRequired *bool  `json:"join_approval_required"`
+		MemberID int64 `json:"member_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.MemberID <= 0 {
+		writeErr(w, http.StatusBadRequest, "请选择接任群主的成员")
+		return
+	}
+	if err := s.store.TransferMailListOwner(r.Context(), currentUserID(r), id, req.MemberID); err != nil {
+		if errors.Is(err, store.ErrMailListTransfer) {
+			writeErr(w, http.StatusBadRequest, "仅本站用户成员可接任群主")
+			return
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusBadRequest, "成员不存在或不可转让")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "群主转让失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"transferred": true})
+}
+
+// handleSetMyMailListAdmins 批量设置群管理员(群主权限):member_ids 为管理员成员 ID 集合,
+// 未列入的现有管理员自动降为普通成员;群主(role=owner)不受影响。
+func (s *Server) handleSetMyMailListAdmins(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的邮件群 ID")
+		return
+	}
+	if _, ok := s.requireListOwner(w, r, id); !ok {
+		return
+	}
+	var req struct {
+		MemberIDs []int64 `json:"member_ids"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
-	if len(req.Name) > 100 {
-		writeErr(w, http.StatusBadRequest, "群名称过长")
+	if err := s.store.SetListAdmins(r.Context(), currentUserID(r), id, req.MemberIDs); err != nil {
+		writeErr(w, http.StatusInternalServerError, "设置群管理员失败")
 		return
-	}
-	if len(req.Announcement) > 2000 {
-		writeErr(w, http.StatusBadRequest, "群公告过长")
-		return
-	}
-	if err := s.store.UpdateMailListMeta(r.Context(), currentUserID(r), id,
-		strings.TrimSpace(req.Name), strings.TrimSpace(req.Announcement)); err != nil {
-		writeErr(w, http.StatusInternalServerError, "修改邮件群信息失败")
-		return
-	}
-	if req.JoinApprovalRequired != nil {
-		if err := s.store.SetListJoinApproval(r.Context(), currentUserID(r), id, *req.JoinApprovalRequired); err != nil {
-			writeErr(w, http.StatusInternalServerError, "修改入群审核设置失败")
-			return
-		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }

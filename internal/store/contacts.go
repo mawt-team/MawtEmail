@@ -157,6 +157,23 @@ func (s *Store) SetContactStarred(ctx context.Context, actor, userID, id int64, 
 	return nil
 }
 
+// HasStarredContact 判定发件地址是否为用户的星标联系人(整理「自动筛选重要邮件」用),
+// 地址大小写不敏感;查询失败按未命中处理(不阻断投递主流程)。
+func (s *Store) HasStarredContact(ctx context.Context, userID int64, email string) bool {
+	if email == "" {
+		return false
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM contacts
+			WHERE user_id = $1 AND starred AND NOT is_deleted AND lower(email) = lower($2)
+		)`, userID, email).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
 // DeleteContacts 批量软删除联系人,返回实际删除数。actor 为操作人。
 func (s *Store) DeleteContacts(ctx context.Context, actor, userID int64, ids []int64) (int64, error) {
 	if len(ids) == 0 {

@@ -211,7 +211,11 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, u *domain.
 	}
 	_, evicted, err := s.store.CreateSession(r.Context(), u.ID, store.HashToken(refresh), store.HashToken(accessClaims.JTI), dev, ip, uaStr, limitValueInt(u.MaxDevices, s.cfg.Limits.MaxDevices))
 	if err != nil {
-		s.logger.Warn("登记会话失败", "error", err)
+		// 会话登记失败:普通 API 要求会话存在,若仍返回令牌,客户端会“登录成功”后立刻连续 401;
+		// 必须返回 500,且不把令牌交给客户端。
+		s.logger.Error("登记会话失败", "user_id", u.ID, "error", err)
+		writeErr(w, http.StatusInternalServerError, "登录失败,请稍后再试")
+		return
 	}
 	writeJSON(w, http.StatusOK, loginResponse{
 		Token:        access,

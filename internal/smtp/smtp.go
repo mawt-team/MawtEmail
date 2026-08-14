@@ -244,13 +244,8 @@ func (s *session) readData() ([]byte, error) {
 	for {
 		line, err := s.readDataLine()
 		if err != nil {
-			// 容错:连接在数据末尾关闭且已有内容时,按正常结束处理;
-			// 但需记录警告,避免截断邮件静默投递无从追踪。
-			if errors.Is(err, io.EOF) && line != "" && s.msgBuf.Len() > 0 {
-				s.logger.Warn("DATA 阶段连接提前关闭,按完整邮件接受",
-					"remote", s.conn.RemoteAddr().String(), "received", s.msgBuf.Len())
-				return s.msgBuf.Bytes(), nil
-			}
+			// 未收到终止符(.\r\n)即连接断开/读超时:事务不完整,直接放弃,
+			// 绝不允许把截断的缓冲区内容当作完整邮件投递。
 			return nil, err
 		}
 		// 去除行尾换行(只剥一个标准行尾,保留正文其余字节原样),识别终止点
@@ -288,6 +283,12 @@ func (s *session) readDataLine() (string, error) {
 			return "", fmt.Errorf("邮件单行过长(%d 字节)", buf.Len())
 		}
 	}
+}
+
+// isReadTimeout 判断读错误是否为超时(连接仍可用但迟迟无数据,同样放弃事务)。
+func isReadTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (s *session) reply(code int, text string) {
@@ -574,6 +575,12 @@ func (s *session) handleData() error {
 
 	data, err := s.readData()
 	if err != nil {
+		// 连接中断/读超时:事务未完整结束,放弃并终止会话(连接已不可用)
+		if errors.Is(err, io.EOF) || isReadTimeout(err) {
+			s.logger.Warn("DATA 未收到终止符即中断,放弃事务",
+				"remote", s.conn.RemoteAddr().String(), "received", s.msgBuf.Len())
+			return io.EOF
+		}
 		s.reply(552, "Message size exceeds fixed limit")
 		return nil
 	}

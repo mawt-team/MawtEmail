@@ -142,6 +142,8 @@ type UserPrefs struct {
 	ShowLargeAttachments    bool   `json:"show_large_attachments"`    // 是否显示超大附件入口
 	ImapEnabled             bool   `json:"imap_enabled"`              // 是否允许 IMAP 客户端访问(默认 true)
 	Pop3Enabled             bool   `json:"pop3_enabled"`              // 是否允许 POP3 客户端下载(默认 true)
+	OrganizeAutoFilterImportant bool `json:"organize_auto_filter_important"` // 整理:收到新邮件时自动筛选重要邮件(星标联系人/发件方高优先级自动标红旗)
+	OrganizeAutoClassifyLabel   bool `json:"organize_auto_classify_label"`   // 整理:收到新邮件时自动分类打标(来信 label 规则总开关)
 }
 
 // accountJSONMap 辅助解析 user_prefs 中的账号级 JSON 字段。

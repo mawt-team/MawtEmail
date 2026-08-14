@@ -304,7 +304,18 @@ const RecipientInput = forwardRef<
   const [draft, setDraft] = useState("");
   const [sugs, setSugs] = useState<ContactSuggest[]>([]);
   const [showSugs, setShowSugs] = useState(false);
+  const [active, setActive] = useState(0); // @ 下拉高亮项(支持上下键选择)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 选中某条建议并加入收件人(多选:已有标签不重复添加)
+  function pickSug(c: ContactSuggest) {
+    if (!recipients.some((x) => x.email.toLowerCase() === c.email.toLowerCase())) {
+      onChange([...recipients, { name: c.name || undefined, email: c.email }]);
+    }
+    setDraft("");
+    setSugs([]);
+    setShowSugs(false);
+  }
 
   function commit(raw: string) {
     const r = parseRecipient(raw);
@@ -388,6 +399,7 @@ const RecipientInput = forwardRef<
                 const r = await suggest(q);
                 setSugs(r ?? []);
                 setShowSugs((r?.length ?? 0) > 0);
+                setActive(0);
               } catch {
                 setSugs([]);
                 setShowSugs(false);
@@ -399,6 +411,22 @@ const RecipientInput = forwardRef<
           }
         }}
         onKeyDown={(e) => {
+          // @ 下拉键盘导航:上下键选择,Enter 选中高亮项(无高亮时提交输入框内容)
+          if (showSugs && sugs.length > 0 && e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((v) => (v + 1) % sugs.length);
+            return;
+          }
+          if (showSugs && sugs.length > 0 && e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((v) => (v - 1 + sugs.length) % sugs.length);
+            return;
+          }
+          if (e.key === "Enter" && showSugs && sugs.length > 0) {
+            e.preventDefault();
+            pickSug(sugs[Math.min(active, sugs.length - 1)] ?? sugs[0]);
+            return;
+          }
           if (e.key === "Enter" || e.key === "," || e.key === ";") {
             e.preventDefault();
             commit(draft);
@@ -423,19 +451,15 @@ const RecipientInput = forwardRef<
       />
       {showSugs && sugs.length > 0 && (
         <div className="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-900 shadow-xl">
-          {sugs.map((c) => (
+          {sugs.map((c, index) => (
             <button
               key={c.email}
               type="button"
-              onClick={() => {
-                if (!recipients.some((x) => x.email.toLowerCase() === c.email.toLowerCase())) {
-                  onChange([...recipients, { name: c.name || undefined, email: c.email }]);
-                }
-                setDraft("");
-                setSugs([]);
-                setShowSugs(false);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink-200 hover:bg-ink-850 cursor-pointer"
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => pickSug(c)}
+              className={cn("flex w-full items-center gap-2 px-3 py-2 text-left text-xs cursor-pointer",
+                index === active ? "bg-ink-800 text-ink-100" : "text-ink-200 hover:bg-ink-850")}
             >
               <UserPlus className="size-3.5 text-accent-400" />
               <span className="min-w-0">

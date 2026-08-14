@@ -185,7 +185,7 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
         URL.revokeObjectURL(url);
       })
       .catch(() => {
-        window.alert(t("profile.export_failed"));
+        toast(t("profile.export_failed"));
       });
   }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Copy, RefreshCw, Power, Trash2, Settings2, PenLine, X } from "lucide-react";
 import { api, externalDisplayName, type Mailbox, type MailTemplate, type MailLabel } from "@/api/client";
-import { Button, Card, Hint, Input, Select, Switch, toast, cn } from "@/components/ui";
+import { Button, Card, ConfirmModal, Hint, Input, Select, Switch, toast, cn } from "@/components/ui";
 import TagManager from "@/components/TagManager";
 import IncomingRulesModal from "@/components/IncomingRulesModal";
 import { TemplateManagerDialog } from "@/components/Compose";
@@ -95,6 +95,7 @@ export default function MailboxSettingsPage({ initialAccount, onNavigate }: { in
   const [sel, setSel] = useState<string>(initialAccount ?? "local"); // local | ext:{id}
   const [tab, setTab] = useState<"account" | "compose" | "receive" | "limits" | "other">("account");
   const [exts, setExts] = useState<ExtAcct[]>([]);
+  const [confirmDelExt, setConfirmDelExt] = useState<ExtAcct | null>(null);
   const [boxes, setBoxes] = useState<Mailbox[]>([]);
   const [quota, setQuota] = useState<{ used_bytes: number; quota_bytes: number } | null>(null);
   const [sigs, setSigs] = useState<SigItem[]>([]);
@@ -344,9 +345,7 @@ export default function MailboxSettingsPage({ initialAccount, onNavigate }: { in
                   <Power className="size-3" /> {selExt.enabled ? t("mbox.disable") : t("mbox.enable")}
                 </Button>
                 <Button variant="danger" size="sm" onClick={() => {
-                  if (!window.confirm(t("external.delete_confirm"))) return;
-                  api.del(`/external-accounts/${selExt.id}`).then(() => { setSel("local"); return api.get<ExtAcct[]>("/external-accounts"); })
-                    .then((l) => setExts(l ?? [])).catch(() => toast(t("settings.save_failed")));
+                  setConfirmDelExt(selExt);
                 }}>
                   <Trash2 className="size-3" /> {t("mbox.remove")}
                 </Button>
@@ -589,6 +588,23 @@ export default function MailboxSettingsPage({ initialAccount, onNavigate }: { in
         accountKey={sel}
         onClose={() => setTplMgrOpen(false)}
         onSaved={(list) => setTpls(list)}
+      />
+    )}
+
+    {/* 移除外部账号二次确认 */}
+    {confirmDelExt && (
+      <ConfirmModal
+        title={t("common.delete")}
+        message={t("external.delete_confirm")}
+        confirmLabel={t("common.confirm")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={() => {
+          const ext = confirmDelExt;
+          setConfirmDelExt(null);
+          api.del(`/external-accounts/${ext.id}`).then(() => { setSel("local"); return api.get<ExtAcct[]>("/external-accounts"); })
+            .then((l) => setExts(l ?? [])).catch(() => toast(t("settings.save_failed")));
+        }}
+        onClose={() => setConfirmDelExt(null)}
       />
     )}
     </>

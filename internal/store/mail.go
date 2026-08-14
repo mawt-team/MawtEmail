@@ -186,10 +186,10 @@ func (s *Store) ListSnoozed(ctx context.Context, userID int64, page, size int) (
 	return s.listMailPage(ctx, userID, `user_id = $1 AND snooze_until > now() AND folder NOT IN ('trash', 'drafts') AND NOT is_deleted`, page, size)
 }
 
-// ClearExpiredSnooze 清除已到点的稍后提醒标记(前端定时轮询或列表查询时调用,幂等)。
+// ClearExpiredSnooze 清除已到点的稍后提醒标记(前端定时轮询或列表查询时调用,幂等;系统操作,操作人 0)。
 func (s *Store) ClearExpiredSnooze(ctx context.Context, userID int64) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE mail_messages SET snooze_until = NULL, updated_at = now()
+		UPDATE mail_messages SET snooze_until = NULL, updated_by = 0, updated_at = now()
 		WHERE user_id = $1 AND snooze_until IS NOT NULL AND snooze_until <= now() AND NOT is_deleted`, userID)
 	return err
 }

@@ -75,7 +75,7 @@ func (s *Store) ConsumeRecoveryCode(ctx context.Context, userID int64, code stri
 	}
 	codes = append(codes[:found], codes[found+1:]...)
 	if _, err := tx.Exec(ctx, `
-		UPDATE users SET recovery_codes = $2, updated_at = now()
+		UPDATE users SET recovery_codes = $2, updated_by = $1, updated_at = now()
 		WHERE id = $1`, userID, codes); err != nil {
 		return false, err
 	}

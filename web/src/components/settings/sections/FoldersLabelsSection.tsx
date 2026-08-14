@@ -56,6 +56,8 @@ export default function FoldersLabelsSection() {
   const [folderDialog, setFolderDialog] = useState<null | { mode: "create" } | { mode: "rename"; folder: string }>(null);
   const [folderDraft, setFolderDraft] = useState("");
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
+  const [confirmDelExt, setConfirmDelExt] = useState<number | null>(null);
+  const [confirmDelLabel, setConfirmDelLabel] = useState<MailLabel | null>(null);
   const [fetchingAll, setFetchingAll] = useState(false);
 
   function load() {
@@ -178,8 +180,7 @@ export default function FoldersLabelsSection() {
     }
   }
 
-  async function removeExt(id: number) {
-    if (!window.confirm(t("external.delete_confirm"))) return;
+  async function doRemoveExt(id: number) {
     try {
       await api.del(`/external-accounts/${id}`);
       setExts((prev) => prev.filter((e) => e.id !== id));
@@ -198,8 +199,7 @@ export default function FoldersLabelsSection() {
     }
   }
 
-  async function removeLabel(l: MailLabel) {
-    if (!window.confirm(t("tagmgr.delete_label"))) return;
+  async function doRemoveLabel(l: MailLabel) {
     try {
       await api.del(`/labels/${l.id}?account_id=${l.account_id ?? 0}`);
       setLabels((prev) => prev.filter((x) => x.id !== l.id));
@@ -394,7 +394,7 @@ export default function FoldersLabelsSection() {
                   <Power className="size-3" />
                 </button>
                 <button
-                  onClick={() => void removeExt(e.id)}
+                  onClick={() => setConfirmDelExt(e.id)}
                   className="rounded p-1.5 text-ink-400 hover:bg-ink-800 hover:text-danger cursor-pointer"
                   title={t("common.delete")}
                 >
@@ -451,7 +451,7 @@ export default function FoldersLabelsSection() {
               </div>
               <div className="flex w-16 shrink-0 justify-end">
                 <button
-                  onClick={() => void removeLabel(l)}
+                  onClick={() => setConfirmDelLabel(l)}
                   className="rounded p-1 text-ink-400 hover:bg-ink-800 hover:text-danger cursor-pointer"
                   title={t("common.delete")}
                 >
@@ -524,6 +524,38 @@ export default function FoldersLabelsSection() {
           cancelLabel={t("common.cancel")}
           onConfirm={() => void deleteFolder(confirmDeleteFolder)}
           onClose={() => setConfirmDeleteFolder(null)}
+        />
+      )}
+
+      {/* 移除外部账号二次确认 */}
+      {confirmDelExt !== null && (
+        <ConfirmModal
+          title={t("common.delete")}
+          message={t("external.delete_confirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => {
+            const id = confirmDelExt;
+            setConfirmDelExt(null);
+            void doRemoveExt(id);
+          }}
+          onClose={() => setConfirmDelExt(null)}
+        />
+      )}
+
+      {/* 删除标签二次确认 */}
+      {confirmDelLabel && (
+        <ConfirmModal
+          title={`${t("common.delete")} ${confirmDelLabel.name}`}
+          message={t("tagmgr.delete_label")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => {
+            const l = confirmDelLabel;
+            setConfirmDelLabel(null);
+            void doRemoveLabel(l);
+          }}
+          onClose={() => setConfirmDelLabel(null)}
         />
       )}
     </div>

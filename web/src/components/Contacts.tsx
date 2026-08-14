@@ -6,6 +6,7 @@ import {
   AtSign, BellOff, BellRing, Megaphone, Pin, PinOff, PanelRightClose, PanelRightOpen,
   MessageCircle, Eraser,
   Send, Paperclip, FileText, Image, Link, CalendarDays,
+  Settings2, Crown,
 } from "lucide-react";
 import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings, type MailListMessage, type MailListMessagesResponse } from "@/api/client";
 import { Button, Input, Textarea, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
@@ -97,8 +98,13 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [listMembers, setListMembers] = useState<MailListMember[]>([]);  // 群成员
   const [membersByList, setMembersByList] = useState<Map<number, MailListMember[]>>(new Map()); // 侧栏群头像九宫格用
   const [memberDetail, setMemberDetail] = useState<MailListMember | null>(null); // 成员详情弹窗
-  const [addMemberSugs, setAddMemberSugs] = useState<{ email: string; name: string }[]>([]); // 添加成员 @ 建议
+    const [addMemberSugs, setAddMemberSugs] = useState<{ email: string; name: string }[]>([]); // 添加成员 @ 建议
+    const [addMemberActive, setAddMemberActive] = useState(0);       // 添加成员 @ 下拉当前高亮索引
   const [listRequests, setListRequests] = useState<MailListJoinRequest[]>([]); // 加入申请
+  const [joinRequestsOpen, setJoinRequestsOpen] = useState(false); // 进群申请列表弹窗
+  const [manageOpen, setManageOpen] = useState(false);             // 群管理面板
+  const [transferMemberId, setTransferMemberId] = useState<number | null>(null); // 群主转让目标
+  const [adminSet, setAdminSet] = useState<Set<number>>(new Set()); // 群管理员多选(编辑态)
   const [listBusy, setListBusy] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);   // 创建邮件群弹窗
   const [newListAddr, setNewListAddr] = useState("");            // 创建:群地址
@@ -131,6 +137,10 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [chatSending, setChatSending] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const chatFileRef = useRef<HTMLInputElement>(null);
+
+  const userEmail = useAuthStore.getState().user?.email || "";
+  const meId = useAuthStore.getState().user?.id ?? 0;
+  const userDisplayName = useAuthStore.getState().user?.display_name || "";
 
   // 加载与某联系人的往来邮件
   const loadCorrespondence = useCallback(async (contactEmail: string) => {
@@ -201,7 +211,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
     setMembersByList(new Map(entries));
   }, []);
 
-  // 打开邮件群详情:加载成员列表,群主同时加载加入申请(keepPanel=true 时保持详情面板折叠状态,用于刷新)
+  // 打开邮件群详情:加载成员列表,群主/群管理员同时加载加入申请(keepPanel=true 时保持详情面板折叠状态,用于刷新)
   const openListDetail = useCallback(async (l: MailList, keepPanel = false) => {
     setSelListId(l.id);
     setSelId(null);
@@ -211,14 +221,17 @@ export default function Contacts({ onCompose, onOpenMail }: {
     setChatMentions([]);
     setListBusy(true);
     try {
-      const [ms, rs, history] = await Promise.all([
+      const [ms, history] = await Promise.all([
         api.get<MailListMember[]>(`/mail-lists/${l.id}/members`),
-        l.owner_id === meId
-          ? api.get<MailListJoinRequest[]>(`/mail-lists/${l.id}/requests`).catch(() => [])
-          : Promise.resolve([] as MailListJoinRequest[]),
         api.get<MailListMessagesResponse>(`/mail-lists/${l.id}/messages`).catch(() => ({ items: [] })),
       ]);
       setListMembers(ms ?? []);
+      // 群主或群管理员才拉取加入申请
+      const me = (ms ?? []).find((m) => m.address.toLowerCase() === userEmail.toLowerCase());
+      const isManager = l.owner_id === meId || me?.role === "admin";
+      const rs = isManager
+        ? await api.get<MailListJoinRequest[]>(`/mail-lists/${l.id}/requests`).catch(() => [])
+        : [];
       setListRequests(rs ?? []);
       setChatMails(history.items ?? []);
       setChatSearch("");
@@ -229,7 +242,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
       setChatMails([]);
     }
     setListBusy(false);
-  }, []);
+  }, [meId, userEmail]);
 
   // 创建邮件群(地址须在本人所属域,与用户/别名不冲突)
   async function createMailList() {
@@ -262,15 +275,60 @@ export default function Contacts({ onCompose, onOpenMail }: {
     } catch (e) { fail(e); }
   }
 
-  // 群主审批加入申请
+  // 群主/群管理员审批加入申请
   async function reviewRequest(req: MailListJoinRequest, approve: boolean) {
     if (selListId === null) return;
     try {
       await api.post(`/mail-lists/${selListId}/requests/${req.id}`, { action: approve ? "approve" : "reject" });
       toast(approve ? t("contacts.approved") : t("contacts.rejected"));
       const l = mailLists.find((x) => x.id === selListId);
-      if (l) await openListDetail(l);
+      if (l) await openListDetail(l, true);
       await loadMailLists(); // 成员数可能变化
+    } catch (e) { fail(e); }
+  }
+
+  // 打开进群申请列表弹窗并刷新待审申请
+  async function openJoinRequests() {
+    if (selListId === null) return;
+    setJoinRequestsOpen(true);
+    try {
+      const rs = await api.get<MailListJoinRequest[]>(`/mail-lists/${selListId}/requests`);
+      setListRequests(rs ?? []);
+    } catch { setListRequests([]); }
+  }
+
+  // 群主转让:选择群内单个成员接任(转让后原群主降为群管理员)
+  async function transferOwner() {
+    if (selListId === null || transferMemberId === null) return;
+    try {
+      await api.post(`/mail-lists/${selListId}/transfer`, { member_id: transferMemberId });
+      toast(t("contacts.owner_transferred"));
+      setTransferMemberId(null);
+      setManageOpen(false);
+      await loadMailLists();
+      const l = mailLists.find((x) => x.id === selListId);
+      if (l) await openListDetail(l, true);
+    } catch (e) { fail(e); }
+  }
+
+  // 批量保存群管理员(群主权限,可多选)
+  async function saveAdmins() {
+    if (selListId === null) return;
+    try {
+      await api.put(`/mail-lists/${selListId}/admins`, { member_ids: [...adminSet] });
+      toast(t("contacts.admins_saved"));
+      const l = mailLists.find((x) => x.id === selListId);
+      if (l) await openListDetail(l, true);
+    } catch (e) { fail(e); }
+  }
+
+  // 进群审批开关 / 改名权限开关(复用 PATCH 群信息接口)
+  async function patchListPolicy(patch: { join_approval_required?: boolean; rename_by_manager_only?: boolean }) {
+    if (selListId === null) return;
+    try {
+      await api.patch(`/mail-lists/${selListId}`, patch);
+      setMailLists((prev) => prev.map((x) => x.id === selListId ? { ...x, ...patch } : x));
+      toast(t("settings.saved"));
     } catch (e) { fail(e); }
   }
 
@@ -285,11 +343,13 @@ export default function Contacts({ onCompose, onOpenMail }: {
     } catch (e) { fail(e); }
   }
 
-  // 群主保存群名/群公告
+  // 保存群名/群公告(群名按「仅群主/群管理员可改名」开关校验;公告仅群主/管理员可改)
   async function saveListMeta() {
     if (selListId === null || !metaEdit) return;
     try {
-      await api.patch(`/mail-lists/${selListId}`, { name: metaEdit.name.trim(), announcement: metaEdit.announcement.trim() });
+      const patch: Record<string, unknown> = { name: metaEdit.name.trim() };
+      if (isListManager) patch.announcement = metaEdit.announcement.trim();
+      await api.patch(`/mail-lists/${selListId}`, patch);
       toast(t("settings.saved"));
       setMetaEdit(null);
       await loadMailLists();
@@ -582,13 +642,16 @@ export default function Contacts({ onCompose, onOpenMail }: {
 
   const selContact = useMemo(() => items.find((c) => c.id === selId) ?? null, [items, selId]);
 
-  const userEmail = useAuthStore.getState().user?.email || "";
-  const meId = useAuthStore.getState().user?.id ?? 0;
-  const userDisplayName = useAuthStore.getState().user?.display_name || "";
-
   // 当前选中的邮件群与我的角色
   const selList = useMemo(() => mailLists.find((l) => l.id === selListId) ?? null, [mailLists, selListId]);
   const isListOwner = selList ? selList.owner_id === meId : false;
+  const myMemberRole = useMemo(
+    () => listMembers.find((m) => m.address.toLowerCase() === userEmail.toLowerCase())?.role ?? "member",
+    [listMembers, userEmail]
+  );
+  const isListManager = isListOwner || myMemberRole === "admin";
+  // 群名可改:群主/管理员总是可改;未开启「仅管理可改名」时普通成员也可改
+  const canEditName = isListManager || !selList?.rename_by_manager_only;
   const mentionSuggestions = useMemo(() => {
     const match = chatText.match(/(?:^|\s)@([^\s@]*)$/);
     if (!match) return [];
@@ -617,6 +680,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
         .then((r) => {
           const existing = new Set(listMembers.map((x) => x.address.toLowerCase()));
           setAddMemberSugs((r.items ?? []).filter((s) => !existing.has(s.email.toLowerCase())).slice(0, 8));
+          setAddMemberActive(0);
         })
         .catch(() => setAddMemberSugs([]));
     }, 200);
@@ -1031,14 +1095,15 @@ export default function Contacts({ onCompose, onOpenMail }: {
           </div>
         ) : (
         <div className="flex w-[340px] shrink-0 flex-col border-l border-ink-700 bg-ink-900">
-          {/* 操作栏:面板折叠 + 加入申请/解散 */}
+          {/* 操作栏:面板折叠 + 进群申请/解散 */}
           <div className="flex h-11 shrink-0 items-center gap-1 border-b border-ink-700 px-3">
             <span className="text-xs font-medium text-ink-200">{t("contacts.group_detail")}</span>
             <div className="flex-1" />
-            {isListOwner && listRequests.filter((x) => x.status === "pending").length > 0 && (
-              <span className="flex items-center gap-1 text-[10px] text-accent-400">
+            {isListManager && listRequests.filter((x) => x.status === "pending").length > 0 && (
+              <button onClick={() => void openJoinRequests()} title={t("contacts.join_requests")}
+                className="flex items-center gap-1 text-[10px] text-accent-400 hover:text-accent-300 cursor-pointer">
                 <UserPlus className="size-3" />{listRequests.filter((x) => x.status === "pending").length}
-              </span>
+              </button>
             )}
             <button onClick={() => setPanelCollapsed(true)} title={t("contacts.panel_collapse")}
               className="rounded-lg p-1 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
@@ -1051,8 +1116,8 @@ export default function Contacts({ onCompose, onOpenMail }: {
             <div className="text-[16px] font-semibold text-ink-100">{selList.note || selList.nickname || selList.name || selList.address}</div>
             <div className="text-xs text-ink-400">{selList.address}</div>
             <div className="flex items-center gap-1.5">
-              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", isListOwner ? "bg-accent-500/15 text-accent-400" : "bg-ink-800 text-ink-300")}>
-                {isListOwner ? t("contacts.owner_role") : t("contacts.member_role")}
+              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", isListOwner ? "bg-accent-500/15 text-accent-400" : myMemberRole === "admin" ? "bg-ink-800 text-ink-300" : "bg-ink-800 text-ink-300")}>
+                {isListOwner ? t("contacts.owner_role") : myMemberRole === "admin" ? t("contacts.admin_role") : t("contacts.member_role")}
               </span>
               <span className="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-ink-300">
                 {t("contacts.member_count").replace("{n}", String(listMembers.length))}
@@ -1065,7 +1130,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
             <div>
               <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-ink-400">
                 <Megaphone className="size-3" />{t("contacts.announcement")}
-                {isListOwner && (
+                {isListManager && (
                   <button onClick={() => setMetaEdit({ name: selList.name, announcement: selList.announcement })}
                     className="ml-auto text-[10px] text-accent-400 hover:text-accent-300 cursor-pointer">{t("common.edit")}</button>
                 )}
@@ -1097,16 +1162,17 @@ export default function Contacts({ onCompose, onOpenMail }: {
                         {m.address === userEmail && (
                           <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-accent-500 text-[8px] font-bold text-on-accent">{t("contacts.me")}</span>
                         )}
-                        {isListOwner && m.address !== userEmail && (
+                        {isListOwner && m.address !== userEmail && m.role !== "owner" && (
                           <button onClick={() => setListConfirm({ title: t("contacts.member_remove_confirm"), message: t("common.confirm_delete"), fn: () => removeMember(m) })}
                             className="absolute right-0.5 top-0.5 hidden size-3.5 items-center justify-center rounded-full bg-danger text-on-accent group-hover:flex cursor-pointer" title={t("contacts.member_removed")}>
                             <X className="size-2.5" />
                           </button>
                         )}
-                        {isListOwner && m.address !== userEmail && m.role !== "owner" && (
-                          <button className="text-[9px] text-accent-400" onClick={() => void api.patch(`/mail-lists/${selList.id}/members/${m.id}/role`, { role: m.role === "admin" ? "member" : "admin" }).then(() => openListDetail(selList))}>
-                            {m.role === "admin" ? t("contacts.admin_role") : t("contacts.member_role")}
-                          </button>
+                        {m.role === "owner" && (
+                          <span className="text-[9px] text-accent-400">{t("contacts.owner_role")}</span>
+                        )}
+                        {m.role === "admin" && m.address !== userEmail && (
+                          <span className="text-[9px] text-ink-400">{t("contacts.admin_role")}</span>
                         )}
                       </div>
                     );
@@ -1121,45 +1187,31 @@ export default function Contacts({ onCompose, onOpenMail }: {
               )}
             </div>
 
-            {/* 加入申请(仅群主可见) */}
-            {isListOwner && (
-              <div>
-                <div className="mb-1.5 text-[11px] font-medium text-ink-400">{t("contacts.join_requests")}</div>
-                {listRequests.length === 0 ? (
-                  <div className="rounded-lg border border-ink-800 py-3 text-center text-[11px] text-ink-500">{t("contacts.no_join_requests")}</div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {listRequests.map((req) => (
-                      <div key={req.id} className="rounded-lg border border-ink-700 bg-ink-900 p-2.5">
-                        <div className="flex items-center gap-2">
-                          <Avatar name={req.name || req.email} size={26} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-medium text-ink-100">{req.name || req.email}</div>
-                            <div className="truncate text-[10px] text-ink-400">{req.email}</div>
-                          </div>
-                          <div className="flex shrink-0 gap-1">
-                            <button onClick={() => void reviewRequest(req, true)} title={t("contacts.approve")}
-                              className="rounded p-1 text-accent-400 hover:bg-ink-800 cursor-pointer"><UserCheck className="size-3.5" /></button>
-                            <button onClick={() => void reviewRequest(req, false)} title={t("contacts.reject")}
-                              className="rounded p-1 text-danger hover:bg-ink-800 cursor-pointer"><UserX className="size-3.5" /></button>
-                          </div>
-                        </div>
-                        {req.reason && (
-                          <div className="mt-1.5 rounded bg-ink-950 px-2 py-1 text-[11px] text-ink-300">{req.reason}</div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+            {/* 进群申请:开启入群审核时显示入口(群主/群管理员),点击打开申请列表弹窗 */}
+            {isListManager && selList.join_approval_required && (
+              <div className="space-y-0.5 rounded-lg border border-ink-800">
+                <GroupRow icon={<UserCheck className="size-3.5" />} label={t("contacts.join_requests_menu")}
+                  value={listRequests.filter((x) => x.status === "pending").length > 0
+                    ? t("contacts.pending_requests").replace("{n}", String(listRequests.filter((x) => x.status === "pending").length))
+                    : t("contacts.no_join_requests")}
+                  onClick={() => void openJoinRequests()} />
               </div>
             )}
 
             {/* 群聊设置(对标微信群聊) */}
             <div className="space-y-0.5 rounded-lg border border-ink-800">
-              {isListOwner && (
+              {canEditName && (
                 <GroupRow icon={<Pencil className="size-3.5" />} label={t("contacts.edit_group_name")}
                   value={selList.name || selList.address}
                   onClick={() => setMetaEdit({ name: selList.name, announcement: selList.announcement })} />
+              )}
+              {isListManager && (
+                <GroupRow icon={<Settings2 className="size-3.5" />} label={t("contacts.group_manage_panel")}
+                  onClick={() => {
+                    setTransferMemberId(null);
+                    setAdminSet(new Set(listMembers.filter((m) => m.role === "admin").map((m) => m.id)));
+                    setManageOpen(true);
+                  }} />
               )}
               <GroupRow icon={<MessageCircle className="size-3.5" />} label={t("contacts.note_label")}
                 value={selList.note || t("contacts.note_placeholder")}
@@ -1178,16 +1230,6 @@ export default function Contacts({ onCompose, onOpenMail }: {
               <GroupSwitch icon={<Users className="size-3.5" />}
                 label={t("contacts.show_member_nickname")} checked={!!selList.show_nickname}
                 onChange={(v) => void saveListSettings({ show_nickname: v })} />
-              {isListOwner && (
-                <GroupSwitch icon={<UserCheck className="size-3.5" />}
-                  label={t("contacts.join_approval")} checked={!!selList.join_approval_required}
-                  onChange={(v) => void (async () => {
-                    try {
-                      await api.patch(`/mail-lists/${selList.id}`, { join_approval_required: v });
-                      setMailLists((prev) => prev.map((x) => x.id === selList.id ? { ...x, join_approval_required: v } : x));
-                    } catch (e) { fail(e); }
-                  })()} />
-              )}
             </div>
 
             {/* 聊天记录与群聊管理 */}
@@ -1344,26 +1386,160 @@ export default function Contacts({ onCompose, onOpenMail }: {
         </div>
       )}
 
-      {/* ===== 编辑群名+群公告弹窗 (群主权限) ===== */}
+      {/* ===== 编辑群名+群公告弹窗 (群名按开关权限;公告仅群主/群管理员) ===== */}
       {metaEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setMetaEdit(null)}>
           <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.edit_group_meta")}</div>
+            <div className="mb-5 text-[15px] font-semibold text-ink-100">{isListManager ? t("contacts.edit_group_meta") : t("contacts.edit_group_name")}</div>
             <div className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_name")}</label>
                 <Input value={metaEdit.name} onChange={(e) => setMetaEdit({ ...metaEdit, name: e.target.value })} className="text-xs" />
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.announcement")}</label>
-                <textarea value={metaEdit.announcement} onChange={(e) => setMetaEdit({ ...metaEdit, announcement: e.target.value })}
-                  rows={4} placeholder={t("contacts.announcement_ph")}
-                  className="w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-[13px] text-ink-100 outline-none focus:border-accent-500" />
-              </div>
+              {isListManager && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.announcement")}</label>
+                  <textarea value={metaEdit.announcement} onChange={(e) => setMetaEdit({ ...metaEdit, announcement: e.target.value })}
+                    rows={4} placeholder={t("contacts.announcement_ph")}
+                    className="w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-[13px] text-ink-100 outline-none focus:border-accent-500" />
+                </div>
+              )}
             </div>
             <div className="mt-6 flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setMetaEdit(null)}>{t("common.cancel")}</Button>
               <Button size="sm" onClick={() => void saveListMeta()} disabled={!metaEdit.name.trim()}>{t("common.save")}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== 群管理面板 (群主转让/群管理员/改名权限/进群审核/进群申请) ===== */}
+      {manageOpen && selList && (
+        <SlidePanel title={t("contacts.group_manage_panel")} onClose={() => setManageOpen(false)} width={400}>
+          <div className="space-y-5 px-4 py-3">
+            {/* 群主管理权转让(仅群主,选择群内单个成员) */}
+            {isListOwner && (
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-200">
+                  <Crown className="size-3.5 text-accent-400" />{t("contacts.transfer_owner")}
+                </div>
+                <div className="mb-2 text-[11px] text-ink-500">{t("contacts.transfer_owner_hint")}</div>
+                <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-ink-800 p-1.5">
+                  {listMembers.filter((m) => m.address.toLowerCase() !== userEmail.toLowerCase() && m.role !== "owner").map((m) => (
+                    <button key={m.id} onClick={() => setTransferMemberId(m.id)}
+                      className={cn("flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs cursor-pointer hover:bg-ink-850",
+                        transferMemberId === m.id ? "bg-ink-800 text-ink-100" : "text-ink-300")}>
+                      <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", transferMemberId === m.id ? "border-accent-500 bg-accent-500 text-on-accent" : "border-ink-600 text-transparent")}>
+                        <Check className="size-3" />
+                      </span>
+                      <Avatar name={m.nickname || m.address} src={m.avatar} size={22} />
+                      <span className="min-w-0 flex-1 truncate">{m.nickname || m.address}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <Button size="sm" disabled={transferMemberId === null} onClick={() => setListConfirm({ title: t("contacts.transfer_owner_confirm"), message: t("common.confirm_delete"), fn: transferOwner })}>
+                    {t("contacts.transfer_owner_action")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* 群管理员(仅群主,可多选绑定群内成员) */}
+            {isListOwner && (
+              <div>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-200">
+                  <UserCheck className="size-3.5 text-accent-400" />{t("contacts.group_admins")}
+                </div>
+                <div className="mb-2 text-[11px] text-ink-500">{t("contacts.group_admins_hint")}</div>
+                <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-ink-800 p-1.5">
+                  {listMembers.filter((m) => m.address.toLowerCase() !== userEmail.toLowerCase() && m.role !== "owner").map((m) => {
+                    const checked = adminSet.has(m.id);
+                    return (
+                      <button key={m.id} onClick={() => setAdminSet((prev) => { const n = new Set(prev); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-300 cursor-pointer hover:bg-ink-850">
+                        <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border", checked ? "border-accent-500 bg-accent-500 text-on-accent" : "border-ink-600 text-transparent")}>
+                          <Check className="size-3" />
+                        </span>
+                        <Avatar name={m.nickname || m.address} src={m.avatar} size={22} />
+                        <span className="min-w-0 flex-1 truncate">{m.nickname || m.address}</span>
+                        {m.role === "admin" && <span className="shrink-0 text-[10px] text-accent-400">{t("contacts.admin_role")}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <Button size="sm" onClick={() => void saveAdmins()}>{t("common.save")}</Button>
+                </div>
+              </div>
+            )}
+
+            {/* 群聊名称权限开关(仅群主可改;群管理员只读展示) */}
+            {isListOwner && (
+              <div className="rounded-lg border border-ink-800 px-3 py-2.5">
+                <GroupSwitch icon={<Pencil className="size-3.5" />} label={t("contacts.rename_only_managers")}
+                  checked={!!selList.rename_by_manager_only}
+                  onChange={(v) => void patchListPolicy({ rename_by_manager_only: v })} />
+              </div>
+            )}
+
+            {/* 进群审批开关(群主/群管理员均可操作) */}
+            <div className="rounded-lg border border-ink-800 px-3 py-2.5">
+              <GroupSwitch icon={<UserPlus className="size-3.5" />} label={t("contacts.join_approval")}
+                checked={!!selList.join_approval_required}
+                onChange={(v) => void patchListPolicy({ join_approval_required: v })} />
+            </div>
+
+            {/* 进群申请(开启审批时显示;群主/群管理员可审批) */}
+            {selList.join_approval_required && (
+              <div>
+                <GroupRow icon={<UserCheck className="size-3.5" />} label={t("contacts.join_requests_menu")}
+                  value={listRequests.filter((x) => x.status === "pending").length > 0
+                    ? t("contacts.pending_requests").replace("{n}", String(listRequests.filter((x) => x.status === "pending").length))
+                    : t("contacts.no_join_requests")}
+                  onClick={() => void openJoinRequests()} />
+              </div>
+            )}
+          </div>
+        </SlidePanel>
+      )}
+
+      {/* ===== 进群申请列表弹窗 (群主/群管理员审批) ===== */}
+      {joinRequestsOpen && selList && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setJoinRequestsOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-label={t("contacts.join_requests_menu")} className="flex h-[min(560px,84vh)] w-[min(560px,94vw)] flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-900" onClick={(e) => e.stopPropagation()}>
+            <div className="flex h-12 shrink-0 items-center gap-3 border-b border-ink-700 px-4">
+              <span className="flex items-center gap-2 text-sm font-medium text-ink-100"><UserPlus className="size-4 text-accent-400" />{t("contacts.join_requests_menu")}</span>
+              <div className="min-w-0 flex-1 truncate text-xs text-ink-400">{selList.note || selList.name || selList.address}</div>
+              <button onClick={() => setJoinRequestsOpen(false)} title={t("common.close")} className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><X className="size-4" /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {listRequests.length === 0 ? (
+                <div className="flex h-full items-center justify-center"><EmptyState icon={<UserPlus className="size-9" />} title={t("contacts.no_join_requests")} /></div>
+              ) : (
+                <div className="space-y-1.5">
+                  {listRequests.map((req) => (
+                    <div key={req.id} className="rounded-lg border border-ink-700 bg-ink-900 p-2.5">
+                      <div className="flex items-center gap-2">
+                        <Avatar name={req.name || req.email} size={30} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-ink-100">{req.name || req.email}</div>
+                          <div className="truncate text-[10px] text-ink-400">{req.email}</div>
+                        </div>
+                        <div className="flex shrink-0 gap-1">
+                          <button onClick={() => void reviewRequest(req, true)} title={t("contacts.approve")}
+                            className="rounded p-1 text-accent-400 hover:bg-ink-800 cursor-pointer"><UserCheck className="size-3.5" /></button>
+                          <button onClick={() => void reviewRequest(req, false)} title={t("contacts.reject")}
+                            className="rounded p-1 text-danger hover:bg-ink-800 cursor-pointer"><UserX className="size-3.5" /></button>
+                        </div>
+                      </div>
+                      {req.reason && (
+                        <div className="mt-1.5 rounded bg-ink-950 px-2 py-1 text-[11px] text-ink-300">{req.reason}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1408,13 +1584,27 @@ export default function Contacts({ onCompose, onOpenMail }: {
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.member_addr")}</label>
               <div className="relative">
-                <Input value={addMemberAddr} onChange={(e) => setAddMemberAddr(e.target.value)} placeholder={t("contacts.member_addr_at_ph")}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addMember(); } }} className="text-xs" />
+                <Input value={addMemberAddr} onChange={(e) => { setAddMemberAddr(e.target.value); setAddMemberActive(0); }} placeholder={t("contacts.member_addr_at_ph")}
+                  onKeyDown={(e) => {
+                    if (addMemberSugs.length > 0) {
+                      if (e.key === "ArrowDown") { e.preventDefault(); setAddMemberActive((i) => (i + 1) % addMemberSugs.length); return; }
+                      if (e.key === "ArrowUp") { e.preventDefault(); setAddMemberActive((i) => (i - 1 + addMemberSugs.length) % addMemberSugs.length); return; }
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        const sug = addMemberSugs[Math.min(addMemberActive, addMemberSugs.length - 1)] ?? addMemberSugs[0];
+                        setAddMemberAddr(addMemberAddr.replace(/@[^\s@]*$/, sug.email));
+                        setAddMemberSugs([]);
+                        return;
+                      }
+                    }
+                    if (e.key === "Enter") { e.preventDefault(); void addMember(); }
+                  }} className="text-xs" />
                 {addMemberSugs.length > 0 && (
                   <div className="absolute left-0 top-full z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 py-1 shadow-lg">
-                    {addMemberSugs.map((sug) => (
+                    {addMemberSugs.map((sug, index) => (
                       <button key={sug.email} onMouseDown={(e) => { e.preventDefault(); setAddMemberAddr(addMemberAddr.replace(/@[^\s@]*$/, sug.email)); setAddMemberSugs([]); }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-ink-800 cursor-pointer">
+                        onMouseEnter={() => setAddMemberActive(index)}
+                        className={cn("flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs cursor-pointer", index === addMemberActive ? "bg-ink-800 text-ink-100" : "text-ink-200 hover:bg-ink-850")}>
                         <Avatar name={sug.name || sug.email} size={22} />
                         <span className="min-w-0"><span className="block truncate text-ink-100">{sug.name || sug.email.split("@")[0]}</span><span className="block truncate text-[10px] text-ink-400">{sug.email}</span></span>
                       </button>

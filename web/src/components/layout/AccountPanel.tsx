@@ -402,8 +402,8 @@ export default function AccountPanel({
   function fetchExt(id: number) {
     api
       .post<{ fetched: number }>(`/external-accounts/${id}/fetch`, {})
-      .then((r) => window.alert(t("external.fetched").replace("{n}", String(r.fetched ?? 0))))
-      .catch((e) => window.alert(e instanceof Error ? e.message : t("external.fetch_failed")));
+      .then((r) => toast(t("external.fetched").replace("{n}", String(r.fetched ?? 0))))
+      .catch((e) => toast(e instanceof Error ? e.message : t("external.fetch_failed")));
   }
 
   function openCreate() {
