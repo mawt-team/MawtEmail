@@ -87,6 +87,17 @@ export const api = {
 };
 
 // ---- 类型定义 ----
+export interface PublicConfig {
+  registration_open: boolean;
+  require_verify: boolean;
+  require_trusted_email: boolean;
+  require_approval: boolean;
+  login_captcha: boolean;
+  register_captcha: boolean;
+  primary_domain: string;
+  trusted_email_domain_whitelist: string[];
+}
+
 export interface Mail {
   id: number;
   folder: string;

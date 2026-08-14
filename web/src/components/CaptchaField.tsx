@@ -9,10 +9,12 @@ export default function CaptchaField({
   captchaId,
   captchaCode,
   onChange,
+  required = true,
 }: {
   captchaId: string;
   captchaCode: string;
   onChange: (id: string, code: string) => void;
+  required?: boolean;
 }) {
   const { t } = useI18n();
   const [image, setImage] = useState("");
@@ -37,7 +39,7 @@ export default function CaptchaField({
       <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("captcha.label")}</label>
       <div className="flex items-center gap-2">
         <Input
-          required
+          required={required}
           inputMode="numeric"
           maxLength={4}
           placeholder={t("captcha.ph")}

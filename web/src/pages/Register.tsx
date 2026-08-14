@@ -1,22 +1,12 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, UserPlus } from "lucide-react";
-import { api, type Me } from "@/api/client";
+import { ArrowRight, CircleHelp, UserPlus } from "lucide-react";
+import { api, type Me, type PublicConfig } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
 import { Button, Input, PasswordInput, Spinner } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { useI18n } from "@/i18n";
-
-interface PublicConfig {
-  registration_open: boolean;
-  require_verify: boolean;
-  require_trusted_email: boolean;
-  require_approval: boolean;
-  login_captcha: boolean;
-  register_captcha: boolean;
-  primary_domain: string;
-}
 
 interface RegisterResp {
   token?: string;
@@ -61,7 +51,7 @@ export default function Register() {
     api
       .get<PublicConfig>("/public/config")
       .then(setCfg)
-      .catch(() => setCfg({ registration_open: false, require_verify: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "" }));
+      .catch(() => setCfg({ registration_open: false, require_verify: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "", trusted_email_domain_whitelist: [] }));
   }, []);
 
   // 发送验证码倒计时
@@ -76,6 +66,10 @@ export default function Register() {
     const trusted = trustedEmail.trim();
     if (!trusted) {
       setError(t("register.need_trusted"));
+      return;
+    }
+    if (cfg?.register_captcha && captchaCode.trim().length !== 4) {
+      setError(t("captcha.required"));
       return;
     }
     setLoading(true);
@@ -95,6 +89,10 @@ export default function Register() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("register.send_failed"));
+      if (cfg?.register_captcha) {
+        setCaptchaCode("");
+        setCapNonce((n) => n + 1);
+      }
     } finally {
       setLoading(false);
     }
@@ -115,8 +113,6 @@ export default function Register() {
         trusted_email: trustedEmail.trim(),
         code,
         lang,
-        captcha_id: captchaId,
-        captcha_code: captchaCode,
       });
       if (resp.pending) {
         setPending(true);
@@ -132,6 +128,11 @@ export default function Register() {
       setLoading(false);
     }
   }
+
+  const trustedEmailDomains = (cfg?.trusted_email_domain_whitelist ?? [])
+    .map((domain) => domain.trim())
+    .filter(Boolean);
+  const trustedEmailDomainHint = `${t("register.allowed_domains")}: ${trustedEmailDomains.join(", ")}`;
 
   return (
     <div className="relative flex h-full items-center justify-center bg-ink-950">
@@ -196,15 +197,48 @@ export default function Register() {
             {cfg?.require_trusted_email && (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.trusted_email")}</label>
-                <Input
-                  type="email"
-                  required
-                  placeholder={t("register.trusted_email_ph")}
-                  value={trustedEmail}
-                  onChange={(e) => setTrustedEmail(e.target.value)}
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="email"
+                    required
+                    placeholder={t("register.trusted_email_ph")}
+                    value={trustedEmail}
+                    onChange={(e) => setTrustedEmail(e.target.value)}
+                  />
+                  {trustedEmailDomains.length > 0 && (
+                    <span className="group relative shrink-0">
+                      <button
+                        type="button"
+                        aria-label={trustedEmailDomainHint}
+                        aria-describedby="trusted-email-domain-hint"
+                        className="rounded p-1 text-ink-400 transition-colors hover:text-ink-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent-500"
+                      >
+                        <CircleHelp className="size-4" />
+                      </button>
+                      <span
+                        id="trusted-email-domain-hint"
+                        role="tooltip"
+                        className="invisible absolute right-0 top-full z-10 mt-1 max-h-40 w-64 overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-xs leading-5 text-ink-200 opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                      >
+                        {trustedEmailDomainHint}
+                      </span>
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-[11px] text-ink-500">{t("register.trusted_email_desc")}</p>
               </div>
+            )}
+            {cfg?.require_trusted_email && cfg.register_captcha && (
+              <CaptchaField
+                key={capNonce}
+                captchaId={captchaId}
+                captchaCode={captchaCode}
+                required={false}
+                onChange={(id, code2) => {
+                  setCaptchaId(id);
+                  setCaptchaCode(code2);
+                }}
+              />
             )}
             {cfg?.require_trusted_email && (
               <div>
@@ -252,18 +286,6 @@ export default function Register() {
                 onChange={(e) => setConfirm(e.target.value)}
               />
             </div>
-            {cfg?.register_captcha && (
-              <CaptchaField
-                key={capNonce}
-                captchaId={captchaId}
-                captchaCode={captchaCode}
-                onChange={(id, code2) => {
-                  setCaptchaId(id);
-                  setCaptchaCode(code2);
-                }}
-              />
-            )}
-
             {error && (
               <div className="rounded-lg border border-danger/20 bg-danger/10 px-3 py-2 text-xs text-danger">
                 {error}

@@ -148,7 +148,7 @@ export const enUS: Record<string, string> = {
     "settings.captcha_login": "Login verification",
     "settings.captcha_login_desc": "Client only: when enabled, client password login, code login and forgot-password require human verification (admin login needs no captcha)",
     "settings.captcha_register": "Registration verification",
-    "settings.captcha_register_desc": "When enabled, registration and sending registration codes require human verification",
+    "settings.captcha_register_desc": "When enabled, human verification is required before sending a registration code",
     // Login brute-force protection (per-IP rate limit + lockout)
     "settings.limit_title": "Login Brute-force Protection",
     "settings.limit_desc": "Rate-limit login attempts per client IP and lock IPs with consecutive failures; shared by client and admin login",

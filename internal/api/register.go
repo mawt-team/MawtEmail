@@ -19,14 +19,28 @@ func (s *Server) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	reg := s.registrationSettings(r.Context())
 	cap := s.captchaSettings(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"registration_open":     reg.OpenRegistration,
-		"require_verify":        reg.RequireVerify,
-		"require_trusted_email": reg.RequireTrustedEmail,
-		"require_approval":      reg.RequireApproval,
-		"login_captcha":         cap.LoginEnabled,
-		"register_captcha":      cap.RegisterEnabled,
-		"primary_domain":        s.primaryDomain(r.Context()),
+		"registration_open":              reg.OpenRegistration,
+		"require_verify":                 reg.RequireVerify,
+		"require_trusted_email":          reg.RequireTrustedEmail,
+		"require_approval":               reg.RequireApproval,
+		"login_captcha":                  cap.LoginEnabled,
+		"register_captcha":               cap.RegisterEnabled,
+		"primary_domain":                 s.primaryDomain(r.Context()),
+		"trusted_email_domain_whitelist": reg.DomainWhitelist,
 	})
+}
+
+type registrationCaptchaAction uint8
+
+const (
+	registrationCaptchaSendVerifyCode registrationCaptchaAction = iota
+	registrationCaptchaSubmit
+)
+
+// registrationCaptchaRequired scopes the captcha to sending verification email.
+// The emailed code protects the final registration submission.
+func registrationCaptchaRequired(enabled bool, action registrationCaptchaAction) bool {
+	return enabled && action == registrationCaptchaSendVerifyCode
 }
 
 // handleNewCaptcha 签发一张人机验证图(登录/注册/发验证码通用)。
@@ -71,7 +85,7 @@ func (s *Server) handleSendVerifyCode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "未开启信任邮箱验证")
 		return
 	}
-	if s.captchaSettings(r.Context()).RegisterEnabled && !VerifyCaptcha(req.CaptchaID, req.CaptchaCode) {
+	if registrationCaptchaRequired(s.captchaSettings(r.Context()).RegisterEnabled, registrationCaptchaSendVerifyCode) && !VerifyCaptcha(req.CaptchaID, req.CaptchaCode) {
 		writeErr(w, http.StatusBadRequest, "人机验证失败,请重试")
 		return
 	}
@@ -134,7 +148,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "系统未开放注册")
 		return
 	}
-	if s.captchaSettings(r.Context()).RegisterEnabled && !VerifyCaptcha(req.CaptchaID, req.CaptchaCode) {
+	if registrationCaptchaRequired(s.captchaSettings(r.Context()).RegisterEnabled, registrationCaptchaSubmit) && !VerifyCaptcha(req.CaptchaID, req.CaptchaCode) {
 		writeErr(w, http.StatusBadRequest, "人机验证失败,请重试")
 		return
 	}

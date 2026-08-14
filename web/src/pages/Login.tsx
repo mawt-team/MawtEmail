@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, KeyRound, Languages, ShieldCheck } from "lucide-react";
-import { api, type Me } from "@/api/client";
+import { api, type Me, type PublicConfig } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
 import { Button, Input, PasswordInput, Spinner, toast } from "@/components/ui";
@@ -18,14 +18,6 @@ interface LoginResp {
   need_2fa?: boolean;
   pre_token?: string;
   evicted_sessions?: number; // 登录时因设备上限被踢掉的旧会话数
-}
-
-interface PublicConfig {
-  registration_open: boolean;
-  require_verify: boolean;
-  login_captcha: boolean;
-  register_captcha: boolean;
-  primary_domain: string;
 }
 
 // buildEmail 拼接账号与 @域名后缀;用户输入完整邮箱(含 @)时直接采用。
@@ -70,7 +62,7 @@ export default function Login() {
     api
       .get<PublicConfig>("/public/config")
       .then(setCfg)
-      .catch(() => setCfg({ registration_open: false, require_verify: false, login_captcha: false, register_captcha: false, primary_domain: "" }));
+      .catch(() => setCfg({ registration_open: false, require_verify: false, require_trusted_email: false, require_approval: false, login_captcha: false, register_captcha: false, primary_domain: "", trusted_email_domain_whitelist: [] }));
   }, []);
 
   // 验证码发送倒计时

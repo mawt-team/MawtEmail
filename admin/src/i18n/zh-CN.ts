@@ -148,7 +148,7 @@ export const zhCN: Record<string, string> = {
   "settings.captcha_login": "登录人机验证",
   "settings.captcha_login_desc": "仅针对客户端:开启后客户端密码登录、验证码登录、忘记密码入口需要人机验证(管理端登录无需验证码)",
   "settings.captcha_register": "注册人机验证",
-  "settings.captcha_register_desc": "开启后注册及发送注册验证码需要人机验证",
+  "settings.captcha_register_desc": "开启后发送注册验证码前需要人机验证",
   // 登录爆破限制(按 IP 限流 + 连续失败锁定)
   "settings.limit_title": "登录爆破限制",
   "settings.limit_desc": "按客户端 IP 限制登录尝试频率并锁定连续失败地址,客户端与管理端登录共用",
