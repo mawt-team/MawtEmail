@@ -36,8 +36,8 @@ type Server struct {
 	hostname       string
 	logger         *slog.Logger
 	limiter        *loginLimiter
-	pixelLim       *pixelLimiter // 追踪像素端点按 IP 限流
-	sendLim        *sendLimiter   // 发信频率按用户限流
+	pixelLim       *pixelLimiter   // 追踪像素端点按 IP 限流
+	sendLim        *sendLimiter    // 发信频率按用户限流
 	loginCodeGuard *loginCodeGuard // 登录邮箱验证码防轰炸/防枚举
 	bus            *events.Bus
 	metrics        *metrics.Registry
@@ -135,6 +135,12 @@ func (s *Server) AdminHandler() http.Handler {
 	// 管理端外观/头像持久化:与客户端同一账号共享 user_prefs
 	mux.Handle("GET /api/v1/prefs", s.requireAuth(http.HandlerFunc(s.handleGetPrefs)))
 	mux.Handle("PUT /api/v1/prefs", s.requireAuth(http.HandlerFunc(s.handlePutPrefs)))
+	// 管理员账户安全:与客户端共享 TOTP 与个人认证策略。
+	mux.Handle("GET /api/v1/2fa/status", s.requireAuth(http.HandlerFunc(s.handle2FAStatus)))
+	mux.Handle("POST /api/v1/2fa/setup", s.requireAuth(http.HandlerFunc(s.handle2FASetup)))
+	mux.Handle("POST /api/v1/2fa/enable", s.requireAuth(http.HandlerFunc(s.handle2FAEnable)))
+	mux.Handle("POST /api/v1/2fa/disable", s.requireAuth(http.HandlerFunc(s.handle2FADisable)))
+	mux.Handle("POST /api/v1/2fa/recovery", s.requireAuth(http.HandlerFunc(s.handleGenerateRecovery)))
 
 	// 管理员路由(需认证;每条路由按 RBAC 权限码校验)
 	mux.Handle("/api/v1/admin/", s.requireAuth(s.adminRoutes()))

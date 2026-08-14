@@ -378,7 +378,7 @@ export const enUS: Record<string, string> = {
   "login.code": "Verification code",
   "login.code_ph": "6-digit code",
   "login.code_send": "Send code",
-  "login.code_hint": "A code will be sent to the selected trusted email and is valid for 10 minutes",
+  "login.code_hint": "Sign in with your registered, primary trusted, or backup trusted email; codes are valid for 10 minutes",
   "login.code_need_email": "Enter your account first",
   "login.account_ph": "Email account",
   "captcha.label": "Human verification",

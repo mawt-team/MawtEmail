@@ -93,7 +93,6 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		Lang        string `json:"lang"`
 		CaptchaID   string `json:"captcha_id"`
 		CaptchaCode string `json:"captcha_code"`
-		TrustedSlot string `json:"trusted_slot"`
 	}
 	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Email) == "" {
 		writeErr(w, http.StatusBadRequest, "请提供邮箱地址")
@@ -114,19 +113,10 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	// 账号不存在或已禁用时静默返回,防账号枚举
-	u, _, err := s.store.GetUserByEmail(r.Context(), email)
+	// 输入注册邮箱、主信任邮箱或备用信任邮箱均可解析到账户;
+	// 不存在、重复绑定或已禁用时静默返回,防账号枚举。
+	u, _, err := s.store.GetUserByLoginEmail(r.Context(), email)
 	if err != nil || !u.IsActive {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-	emails, err := s.store.GetTrustedEmails(r.Context(), u.ID)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		return
-	}
-	to := selectTrustedEmail(emails, req.TrustedSlot)
-	if to == "" {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
@@ -142,7 +132,7 @@ func (s *Server) handleSendLoginCode(w http.ResponseWriter, r *http.Request) {
 		lang = "zh"
 	}
 	expire := map[string]string{"zh": "10 分钟", "en": "10 minutes"}[lang]
-	s.sendNotifyMail(r.Context(), to, domain.NotifyLoginCode, lang, map[string]string{
+	s.sendNotifyMail(r.Context(), email, domain.NotifyLoginCode, lang, map[string]string{
 		"code": code, "expire": expire,
 	})
 	// 开发模式无法真正收信,把验证码写入日志便于联调
@@ -178,7 +168,7 @@ func (s *Server) handleLoginCodeVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	u, domainName, err := s.store.GetUserByEmail(r.Context(), email)
+	u, domainName, err := s.store.GetUserByLoginEmail(r.Context(), email)
 	if err != nil || !u.IsActive {
 		s.limiter.fail(ip, now)
 		s.auditLogin(r, nil, false, "unknown user or inactive")
@@ -205,7 +195,7 @@ func (s *Server) handleLoginCodeVerify(w http.ResponseWriter, r *http.Request) {
 
 	// 启用 2FA:先签发短期预令牌,待校验动态码后再换正式令牌
 	if u.TotpEnabled {
-		pre, err := s.issuer.Issue2FA(u.ID, req.Email)
+		pre, err := s.issuer.Issue2FA(u.ID, u.Email(domainName))
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "签发令牌失败")
 			return

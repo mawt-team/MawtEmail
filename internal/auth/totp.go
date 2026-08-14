@@ -5,11 +5,13 @@ package auth
 import (
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1" // #nosec G505 -- RFC 6238 interoperability requires HMAC-SHA1.
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"net/url"
 	"time"
 )
@@ -29,7 +31,7 @@ func GenerateTOTPSecret() (string, error) {
 }
 
 // totpCode 计算密钥在 t 时刻的 6 位动态码。
-func totpCode(secret string, t time.Time) (string, error) {
+func totpCodeWithHash(secret string, t time.Time, newHash func() hash.Hash) (string, error) {
 	key, err := b32.DecodeString(secret)
 	if err != nil {
 		return "", fmt.Errorf("TOTP 密钥非法: %w", err)
@@ -38,8 +40,7 @@ func totpCode(secret string, t time.Time) (string, error) {
 	buf := make([]byte, 8)
 	binary.BigEndian.PutUint64(buf, counter)
 
-	// RFC 6238 允许 SHA-256;比默认 SHA-1 更强,主流认证器 App 均支持
-	mac := hmac.New(sha256.New, key)
+	mac := hmac.New(newHash, key)
 	mac.Write(buf)
 	sum := mac.Sum(nil)
 
@@ -51,16 +52,23 @@ func totpCode(secret string, t time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code%1000000), nil
 }
 
+func totpCode(secret string, t time.Time) (string, error) {
+	return totpCodeWithHash(secret, t, sha1.New)
+}
+
 // VerifyTOTP 校验动态码,允许 ±1 个时间步的时钟偏差。
 func VerifyTOTP(secret, code string) bool {
 	now := time.Now()
-	for _, delta := range []int64{0, -1, 1} {
-		want, err := totpCode(secret, now.Add(time.Duration(delta)*totpPeriod*time.Second))
-		if err != nil {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
-			return true
+	// 新绑定使用兼容性最好的 SHA-1;同时接受旧版本生成的 SHA-256 配置。
+	for _, algorithm := range []func() hash.Hash{sha1.New, sha256.New} {
+		for _, delta := range []int64{0, -1, 1} {
+			want, err := totpCodeWithHash(secret, now.Add(time.Duration(delta)*totpPeriod*time.Second), algorithm)
+			if err != nil {
+				continue
+			}
+			if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
+				return true
+			}
 		}
 	}
 	return false
@@ -71,6 +79,6 @@ func TOTPUri(secret, account, issuer string) string {
 	if issuer == "" {
 		issuer = "MawtEmail"
 	}
-	return fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA256&digits=6&period=%d",
+	return fmt.Sprintf("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=%d",
 		url.PathEscape(issuer), url.PathEscape(account), secret, url.QueryEscape(issuer), totpPeriod)
 }

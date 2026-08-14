@@ -81,6 +81,22 @@ func (s *Server) handlePutPrefs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "头像过大")
 		return
 	}
+	if req.MfaPolicy == "" {
+		req.MfaPolicy = "off"
+	}
+	switch req.MfaPolicy {
+	case "off", "new_device", "always":
+	default:
+		writeErr(w, http.StatusBadRequest, "认证策略无效")
+		return
+	}
+	if req.MfaTrustDays <= 0 {
+		req.MfaTrustDays = 30
+	}
+	if req.MfaTrustDays > 365 {
+		writeErr(w, http.StatusBadRequest, "设备信任天数不能超过 365 天")
+		return
+	}
 	// 外观字段仅接受有限取值,防止任意字符串入库
 	for _, v := range []string{req.AppearanceMode, req.AppearanceAccent, req.AppearanceFont, req.AppearanceFontSize, req.AppearanceRadius} {
 		if len(v) > 32 {
@@ -219,12 +235,12 @@ func (s *Server) handleGetLimits(w http.ResponseWriter, r *http.Request) {
 			maxAtt = noAttachmentLimit
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"max_attachment_bytes": maxAtt,
-			"max_group_recipients": s.cfg.Limits.MaxGroupRecipients,
+			"max_attachment_bytes":  maxAtt,
+			"max_group_recipients":  s.cfg.Limits.MaxGroupRecipients,
 			"max_external_accounts": s.cfg.Limits.MaxExternalAccounts,
-			"cloud_max_file_bytes":   s.cfg.Limits.CloudMaxFileBytes,
-			"cloud_quota_bytes":      s.cfg.Limits.CloudQuotaBytes,
-			"max_devices":            s.cfg.Limits.MaxDevices,
+			"cloud_max_file_bytes":  s.cfg.Limits.CloudMaxFileBytes,
+			"cloud_quota_bytes":     s.cfg.Limits.CloudQuotaBytes,
+			"max_devices":           s.cfg.Limits.MaxDevices,
 			"mail_recovery_days":    s.cfg.Limits.MailRecoveryDays,
 		})
 		return

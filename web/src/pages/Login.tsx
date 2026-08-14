@@ -109,7 +109,6 @@ export default function Login() {
         lang,
         captcha_id: captchaId,
         captcha_code: captchaCode,
-        trusted_slot: trustedSlot,
       });
       setCooldown(60);
       if (cfg?.login_captcha) {
@@ -310,7 +309,6 @@ export default function Login() {
               </div>
               {mode === "code" ? (
                 <>
-                  {trustedSlotField}
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-ink-300">
                       {t("login.code")}

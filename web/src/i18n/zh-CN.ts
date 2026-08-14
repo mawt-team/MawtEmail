@@ -384,7 +384,7 @@ export const zhCN: Record<string, string> = {
   "login.code": "验证码",
   "login.code_ph": "6 位验证码",
   "login.code_send": "发送验证码",
-  "login.code_hint": "验证码将发送到所选信任邮箱,10 分钟内有效",
+  "login.code_hint": "可输入注册邮箱、主信任邮箱或备用信任邮箱登录,验证码 10 分钟内有效",
   "login.code_need_email": "请先填写账号",
   "login.account_ph": "邮箱账号",
   "captcha.label": "人机验证",

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { LayoutDashboard, Globe, Users, Send, FileBarChart, ShieldCheck, Activity, ShieldAlert, Sun, Moon, Languages, LogOut, Settings2, MailOpen, Palette, FileText, Tags, Megaphone } from "lucide-react";
+import { LayoutDashboard, Globe, Users, Send, FileBarChart, ShieldCheck, Activity, ShieldAlert, Sun, Moon, Languages, LogOut, Settings2, MailOpen, Palette, FileText, Tags, Megaphone, KeyRound } from "lucide-react";
 import { cn } from "@/components/ui";
 import { api } from "@/api/client";
 import AppearancePanel from "@/components/AppearancePanel";
@@ -40,7 +40,7 @@ export default function AdminShell() {
       .catch(() => {});
   }, []);
 
-  const can = (codes: string[]) => user?.is_admin || codes.some((c) => permissions.includes(c));
+  const can = (codes: string[]) => codes.length === 0 || user?.is_admin || codes.some((c) => permissions.includes(c));
   const nav = [
     { to: "/", key: "nav.overview", icon: LayoutDashboard, end: true, perms: ["domains.read", "users.read", "outbox.read", "dmarc.read"] },
     { to: "/domains", key: "nav.domains", icon: Globe, end: false, perms: ["users.read"] },
@@ -55,6 +55,7 @@ export default function AdminShell() {
     { to: "/announcements", key: "nav.announcements", icon: Megaphone, end: false, perms: ["system.read"] },
     { to: "/classification", key: "nav.classification", icon: Tags, end: false, perms: ["system.read"] },
     { to: "/security", key: "nav.security", icon: ShieldAlert, end: false, perms: ["audit.read"] },
+    { to: "/account-security", key: "nav.account_security", icon: KeyRound, end: false, perms: [] },
   ].filter((n) => can(n.perms));
 
   function logout() {

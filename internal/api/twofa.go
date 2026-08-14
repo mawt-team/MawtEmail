@@ -10,6 +10,15 @@ import (
 // 客户端展示二维码/手动密钥,用户用认证器 App 绑定后调用 enable 激活。
 func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 	uid := currentUserID(r)
+	u, domainName, err := s.store.GetUserByEmail(r.Context(), emailFromClaims(r))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询用户失败")
+		return
+	}
+	if u.TotpEnabled {
+		writeErr(w, http.StatusConflict, "双因素认证已启用,请先验证动态码并关闭后再重新绑定")
+		return
+	}
 	secret, err := auth.GenerateTOTPSecret()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "生成密钥失败")
@@ -18,11 +27,6 @@ func (s *Server) handle2FASetup(w http.ResponseWriter, r *http.Request) {
 	// 暂存密钥(不启用);enable 校验动态码后才真正激活
 	if err := s.store.SetUserTOTP(r.Context(), uid, uid, secret, false); err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存密钥失败")
-		return
-	}
-	u, domainName, err := s.store.GetUserByEmail(r.Context(), emailFromClaims(r))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "查询用户失败")
 		return
 	}
 	uri := auth.TOTPUri(secret, u.Email(domainName), "MawtEmail")
@@ -58,8 +62,21 @@ func (s *Server) handle2FAEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !auth.VerifyTOTP(u.TotpSecret, req.Code) {
-		writeErr(w, http.StatusUnauthorized, "动态码错误")
+		writeErr(w, http.StatusUnauthorized, "动态码错误,请确认手机与服务器时间已同步")
 		return
+	}
+	// 首次启用后默认每次登录验证,避免 mfa_policy 默认 off 导致绑定成功却不生效。
+	prefs, err := s.store.GetUserPrefs(r.Context(), u.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取认证策略失败")
+		return
+	}
+	if prefs.MfaPolicy == "" || prefs.MfaPolicy == "off" {
+		prefs.MfaPolicy = "always"
+		if err := s.store.UpsertUserPrefs(r.Context(), u.ID, prefs); err != nil {
+			writeErr(w, http.StatusInternalServerError, "保存认证策略失败")
+			return
+		}
 	}
 	if err := s.store.SetUserTOTP(r.Context(), u.ID, u.ID, u.TotpSecret, true); err != nil {
 		writeErr(w, http.StatusInternalServerError, "启用失败")
@@ -87,7 +104,7 @@ func (s *Server) handle2FADisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !auth.VerifyTOTP(u.TotpSecret, req.Code) {
-		writeErr(w, http.StatusUnauthorized, "动态码错误")
+		writeErr(w, http.StatusUnauthorized, "动态码错误,请确认手机与服务器时间已同步")
 		return
 	}
 	if err := s.store.SetUserTOTP(r.Context(), u.ID, u.ID, "", false); err != nil {

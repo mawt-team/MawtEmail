@@ -16,6 +16,7 @@ import NotifyTemplates from "@/pages/NotifyTemplates";
 import Agreements from "@/pages/Agreements";
 import Announcements from "@/pages/Announcements";
 import ClassificationRules from "@/pages/ClassificationRules";
+import AccountSecurity from "@/pages/AccountSecurity";
 import { ToastHost } from "@/components/ui";
 import { EmptyState } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
@@ -98,6 +99,7 @@ export default function App() {
           <Route path="agreements" element={<RequirePerm code="system.read"><Agreements /></RequirePerm>} />
           <Route path="announcements" element={<RequirePerm code="system.read"><Announcements /></RequirePerm>} />
           <Route path="classification" element={<RequirePerm code="system.read"><ClassificationRules /></RequirePerm>} />
+          <Route path="account-security" element={<AccountSecurity />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
