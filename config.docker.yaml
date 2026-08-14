@@ -23,6 +23,8 @@ external:
   max_message_bytes: 52428800
 auth:
   jwt_secret: "changeme-generate-with-openssl-rand-hex-32"
+  # 刷新令牌独立签名密钥(推荐单独生成;不填则回退使用 jwt_secret)
+  refresh_secret: "changeme-generate-another-openssl-rand-hex-32"
 server:
   public_url: "https://mail.example.com"
   # 启动时自动确保该主域存在(也可用环境变量 MAWT_DOMAIN 覆盖)

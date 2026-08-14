@@ -359,7 +359,7 @@ export default function Calendar() {
           {/* 右侧:新建 + 刷新 + 视图切换 */}
           <button
             onClick={() => startEdit()}
-            className="flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-red-600 cursor-pointer transition-colors"
+            className="flex items-center gap-1.5 rounded-lg bg-accent-500 px-3 py-1.5 text-[12px] font-medium text-on-accent hover:bg-accent-400 cursor-pointer transition-colors"
           >
             <Plus className="size-3.5" />
             {t("calendar.new")}

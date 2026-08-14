@@ -96,6 +96,11 @@ func main() {
 		slog.Error("JWT_SECRET 未配置或长度不足 32 字节,拒绝启动;请设置强随机密钥")
 		os.Exit(1)
 	}
+	// 刷新令牌独立密钥(与访问密钥分离);留空回退使用 JWT_SECRET,已配置则同样要求强随机。
+	if cfg.Auth.RefreshSecret != "" && len(cfg.Auth.RefreshSecret) < 32 {
+		slog.Error("REFRESH_SECRET 长度不足 32 字节,拒绝启动;请设置强随机密钥或留空回退 JWT_SECRET")
+		os.Exit(1)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

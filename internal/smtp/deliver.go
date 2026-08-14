@@ -653,21 +653,24 @@ func (r *Router) saveToSent(ctx context.Context, from string, data []byte) {
 	if err != nil {
 		return
 	}
-	// 发件箱副本同样占用配额;超限时跳过留底,不阻塞主投递
-	if u.QuotaBytes > 0 && u.UsedBytes+int64(len(data)) > u.QuotaBytes {
-		r.logger.Warn("发件箱容量已满,跳过留底", "from", from, "quota", u.QuotaBytes, "used", u.UsedBytes)
+	// 发件箱副本同样占用配额;超限时跳过留底,不阻塞主投递。
+	// 原子预扣(与收件箱投递一致),避免并发发信绕过配额检查。
+	if err := r.store.TryReserveUsedBytes(ctx, u.ID, int64(len(data))); err != nil {
+		if errors.Is(err, store.ErrQuotaExceeded) {
+			r.logger.Warn("发件箱容量已满,跳过留底", "from", from, "quota", u.QuotaBytes, "used", u.UsedBytes)
+		} else {
+			r.logger.Warn("预扣发件箱配额失败", "from", from, "error", err)
+		}
 		return
 	}
 	rel, err := r.storage.SaveToFolder(domainName, u.LocalPart, "Sent", data)
 	if err != nil {
 		r.logger.Warn("保存发件箱失败", "from", from, "error", err)
+		_ = r.store.AdjustUsedBytes(ctx, 0, u.ID, -int64(len(data))) // 文件未写,回退预扣
 		return
 	}
 	if err := r.indexMail(ctx, domainName, u.LocalPart, "sent", rel, data); err != nil {
 		r.logger.Warn("写入发件索引失败", "from", from, "error", err)
-	}
-	if err := r.store.AdjustUsedBytes(ctx, 0, u.ID, int64(len(data))); err != nil {
-		r.logger.Warn("更新配额用量失败", "from", from, "error", err)
 	}
 }
 

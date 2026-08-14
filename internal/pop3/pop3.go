@@ -32,7 +32,12 @@ type Server struct {
 	Metrics     *metrics.Registry // 非空时记录登录量指标
 	TLSCert     *tls.Certificate  // 非空时启用 STLS(RFC 2595)
 	TLSConfig   *tls.Config       // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
+
+	connSem chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
 }
+
+// maxConns 是单监听器的最大并发连接数,超出即拒绝新连接(防 FD/goroutine 耗尽,与 SMTP 一致)。
+const maxConns = 256
 
 // ListenAndServe 监听并服务 POP3 连接,直到 ctx 取消。
 func (s *Server) ListenAndServe(ctx context.Context) error {
@@ -45,6 +50,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		_ = ln.Close()
 	}()
 	s.Logger.Info("POP3 服务启动", "addr", s.Addr)
+	if s.connSem == nil {
+		s.connSem = make(chan struct{}, maxConns)
+	}
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -53,7 +61,18 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 			}
 			continue
 		}
-		go s.serve(ctx, conn)
+		// 并发连接数限制:达到上限直接关闭新连接,防 FD/goroutine 耗尽
+		select {
+		case s.connSem <- struct{}{}:
+		default:
+			s.Logger.Warn("POP3 连接数达上限,拒绝新连接", "remote", conn.RemoteAddr().String())
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() { <-s.connSem }()
+			s.serve(ctx, c)
+		}(conn)
 	}
 }
 

@@ -25,6 +25,7 @@ interface RichEditorHandle {
 
 const RichEditor = forwardRef<RichEditorHandle, { initialHtml?: string }>(function RichEditor({ initialHtml }, ref) {
   const edRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const savedRange = useRef<Range | null>(null);
@@ -63,6 +64,11 @@ const RichEditor = forwardRef<RichEditorHandle, { initialHtml?: string }>(functi
     const url = linkUrl.trim();
     setLinkOpen(false);
     if (!url) return;
+    // 协议白名单:仅 http/https/mailto,防 javascript:/data: 链接自 XSS(与写信编辑器一致)
+    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
+      toast(t("compose.link_invalid"));
+      return;
+    }
     const sel = window.getSelection();
     if (savedRange.current && sel) {
       sel.removeAllRanges();

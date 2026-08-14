@@ -264,6 +264,15 @@ func (s *Store) RevokeSession(ctx context.Context, actor, userID, id int64) erro
 	return nil
 }
 
+// RevokeSessionByAccessJTI 按访问令牌 JTI 哈希撤销当前会话(登出用,幂等)。
+func (s *Store) RevokeSessionByAccessJTI(ctx context.Context, userID int64, accessJTIHash string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE user_sessions SET revoked_at = now(), updated_by = $1, updated_at = now()
+		WHERE user_id = $1 AND access_jti_hash = $2 AND revoked_at IS NULL AND NOT is_deleted`,
+		userID, accessJTIHash)
+	return err
+}
+
 // CleanupExcessSessions 清理所有超限用户的多余会话(启动时调用一次)。
 // 对每个活跃会话数超过 maxDevices 的用户,批量撤销最旧的会话直至恰好等于上限。
 func (s *Store) CleanupExcessSessions(ctx context.Context, defaultMaxDevices int) (int64, error) {

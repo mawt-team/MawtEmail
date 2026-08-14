@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 )
@@ -38,6 +39,11 @@ func (s *Server) handleAdminUnlockIP(w http.ResponseWriter, r *http.Request) {
 	ip := r.PathValue("ip")
 	if ip == "" {
 		writeErr(w, http.StatusBadRequest, "缺少 IP")
+		return
+	}
+	// 格式校验:仅接受合法 IP 地址(IPv4/IPv6)
+	if _, err := netip.ParseAddr(ip); err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的 IP 地址")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"unlocked": s.limiter.unlock(ip)})

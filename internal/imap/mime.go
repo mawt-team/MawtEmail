@@ -23,16 +23,19 @@ type mimePart struct {
 	children   []*mimePart
 }
 
+// maxMIMEDepth 是 MIME 实体树的最大嵌套深度,防深度嵌套邮件触发过深递归(栈/内存耗尽)。
+const maxMIMEDepth = 50
+
 // parseMIMETree 解析邮件原始字节为 MIME 实体树。
 func parseMIMETree(data []byte) *mimePart {
 	root := &mimePart{mediaType: "message", subType: "rfc822", body: data}
-	buildPart(root, data, "")
+	buildPart(root, data, "", 0)
 	return root
 }
 
 // buildPart 解析一个实体的头部与正文,并递归处理 multipart 子实体。
-// num 是父实体已分配的编号前缀;直接子实体编号为 num+".n"。
-func buildPart(p *mimePart, data []byte, num string) {
+// num 是父实体已分配的编号前缀;直接子实体编号为 num+".n";depth 为当前嵌套深度。
+func buildPart(p *mimePart, data []byte, num string, depth int) {
 	p.num = num
 	hd, sep := findHeaderEnd(data)
 	if hd < 0 {
@@ -66,8 +69,8 @@ func buildPart(p *mimePart, data []byte, num string) {
 	p.disp = strings.ToLower(disp)
 	p.dispParams = dispParams
 
-	// multipart:按 boundary 切分子实体
-	if strings.HasPrefix(mediaType, "multipart/") {
+	// multipart:按 boundary 切分子实体(深度超限不再展开,防恶意深层嵌套耗尽栈)
+	if strings.HasPrefix(mediaType, "multipart/") && depth < maxMIMEDepth {
 		boundary := params["boundary"]
 		if boundary == "" {
 			return
@@ -79,7 +82,7 @@ func buildPart(p *mimePart, data []byte, num string) {
 			if num != "" {
 				childNum = num + "." + childNum
 			}
-			buildPart(child, part, childNum)
+			buildPart(child, part, childNum, depth+1)
 			p.children = append(p.children, child)
 		}
 	}

@@ -25,7 +25,7 @@ func TestLoginLimiterLocksByIPAndAccount(t *testing.T) {
 }
 
 func TestIssuePairSharesSessionJTI(t *testing.T) {
-	i := NewIssuer("placeholder-secret-for-tests")
+	i := NewIssuer("placeholder-access-secret-for-tests", "placeholder-refresh-secret-for-tests")
 	access, refresh, err := i.IssuePair(7, "user@example.com", true)
 	if err != nil {
 		t.Fatal(err)

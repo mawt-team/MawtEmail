@@ -1225,6 +1225,8 @@ export default function Compose({
           text = `${text}\n\n${sigPlainText(sig.html)}`;
         }
       }
+      // 提交前兜底净化:签名/正文可能含粘贴进入的可疑 HTML(事件属性、危险协议链接)
+      if (html) html = sanitizeHtml(html);
       form.append("body", text);
       if (html) form.append("html", html);
       if (receipt) form.append("receipt", "1");
@@ -1356,7 +1358,8 @@ export default function Compose({
         bcc: bcc.map((r) => r.email),
         subject,
         body: bodyText,
-        html: bodyHtml,
+        // 兜底净化:草稿正文可能含粘贴进入的可疑 HTML
+        html: bodyHtml ? sanitizeHtml(bodyHtml) : bodyHtml,
       };
       if (draftId) {
         await api.put(`/drafts/${draftId}`, payload);

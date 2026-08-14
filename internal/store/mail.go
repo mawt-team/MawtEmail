@@ -922,8 +922,10 @@ func (s *Store) classificationWhere(ctx context.Context, category string) string
 			continue
 		}
 		for _, kw := range keywords {
-			// 转义 LIKE 通配符与单引号(防 SQL 注入与语法破坏)
-			escaped := strings.ReplaceAll(strings.ReplaceAll(kw, `%`, `\%`), `_`, `\_`)
+			// 转义 LIKE 通配符、反斜杠与单引号(防 SQL 注入与语法破坏);
+			// 必须先转义反斜杠,否则后续 \% / \_ 的转义序列会被二次转义
+			escaped := strings.ReplaceAll(kw, `\`, `\\`)
+			escaped = strings.ReplaceAll(strings.ReplaceAll(escaped, `%`, `\%`), `_`, `\_`)
 			escaped = strings.ReplaceAll(escaped, `'`, `''`)
 			parts = append(parts, `lower(`+col+`) LIKE '%`+escaped+`%' ESCAPE '\'`)
 		}
@@ -1111,28 +1113,43 @@ func (s *Store) ResolveThreads(ctx context.Context, userID int64, mails []MailMe
 		roots[tid] = true
 	}
 
-	// 统计每个线程根的消息总数(含跨页:message_id 或 references 命中根)
-	for tid := range roots {
-		var rootMID string
-		for _, m := range mails {
-			if m.ID == tid {
-				rootMID = m.MessageID
-				break
-			}
+	// 统计每个线程根的消息总数(含跨页:message_id 或 references 命中根)。
+	// 单条批量聚合查询替代逐根 COUNT(N+1);根不在本页的线程保持按本页计数。
+	rootMIDs := make([]string, 0, len(roots))
+	for _, m := range mails {
+		if roots[m.ID] && m.MessageID != "" {
+			rootMIDs = append(rootMIDs, m.MessageID)
 		}
-		if rootMID == "" {
-			continue // 根不在本页(引用更早邮件),无法精确统计,按本页计数
-		}
-		var n int64
-		if err := s.pool.QueryRow(ctx, `
-			SELECT count(*) FROM mail_messages
-			WHERE user_id = $1 AND NOT is_deleted AND (message_id = $2 OR "references" LIKE $3)`,
-			userID, rootMID, "%"+rootMID+"%").Scan(&n); err != nil {
+	}
+	if len(rootMIDs) > 0 {
+		counts := map[string]int64{}
+		crows, err := s.pool.Query(ctx, `
+			SELECT t.mid, count(m.id)
+			FROM unnest($2::text[]) AS t(mid)
+			LEFT JOIN mail_messages m
+			       ON m.user_id = $1 AND NOT m.is_deleted
+			      AND (m.message_id = t.mid OR m."references" LIKE '%' || t.mid || '%')
+			GROUP BY t.mid`, userID, rootMIDs)
+		if err != nil {
 			return nil, err
 		}
+		for crows.Next() {
+			var mid string
+			var n int64
+			if err := crows.Scan(&mid, &n); err != nil {
+				crows.Close()
+				return nil, err
+			}
+			counts[mid] = n
+		}
+		if err := crows.Err(); err != nil {
+			crows.Close()
+			return nil, err
+		}
+		crows.Close()
 		for _, m := range mails {
-			if m.ID == tid {
-				out[m.ID] = MailThreadInfo{ThreadID: tid, ThreadSize: n}
+			if roots[m.ID] {
+				out[m.ID] = MailThreadInfo{ThreadID: m.ID, ThreadSize: counts[m.MessageID]}
 			}
 		}
 	}

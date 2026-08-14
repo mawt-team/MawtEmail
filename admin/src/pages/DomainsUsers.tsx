@@ -246,12 +246,13 @@ export default function DomainsUsers() {
         if (bytes !== detail.quota_bytes) patch.quota_bytes = bytes;
       }
     }
-    // 额度字段:空字符串=null(恢复系统默认),数字=具体值(GB字段乘回字节)
+    // 额度字段:空字符串=null(恢复系统默认),数字=具体值(GB字段乘回字节);负数/NaN 拒绝提交
     for (const k of limitKeys) {
       if (limits[k] !== origLimits[k]) {
         if (limits[k] === "") { patch[k] = null; }
         else {
           const n = Number(limits[k]);
+          if (!Number.isFinite(n) || n < 0) { toast(t("users.limit_invalid")); return; }
           if ((k === "cloud_max_file_bytes" || k === "cloud_quota_bytes") && n > 0) {
             patch[k] = Math.round(n * 1024 * 1024 * 1024);
           } else { patch[k] = n; }

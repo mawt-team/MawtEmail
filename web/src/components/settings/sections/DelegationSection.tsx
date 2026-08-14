@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Eye, KeyRound, Plus, RefreshCw, Trash2, ArrowLeft } from "lucide-react";
 import { Card, Input, Button, Select, toast, Modal, ConfirmModal, cn } from "@/components/ui";
 import { api, type Mail, type MailDetail } from "@/api/client";
-import { sanitizeHtml } from "@/lib/sanitize";
+import { sanitizeHtml, interceptRemoteImages } from "@/lib/sanitize";
 import { useI18n } from "@/i18n";
 
 // 委托访问(只读):授权他人查看我的邮件 / 查看他人授权给我的邮件。
@@ -234,7 +234,8 @@ export default function DelegationPage() {
               {viewMail.from_name || viewMail.from} · {new Date((viewMail.date ?? 0) * 1000).toLocaleString()}
             </div>
             {viewMail.html_body ? (
-              <div className="mail-body text-sm text-ink-100" dangerouslySetInnerHTML={{ __html: sanitizeHtml(viewMail.html_body) }} />
+              // 委托邮件预览同样拦截远程图片,防追踪像素泄露(与 MailView 一致)
+              <div className="mail-body text-sm text-ink-100" dangerouslySetInnerHTML={{ __html: interceptRemoteImages(sanitizeHtml(viewMail.html_body)).html }} />
             ) : (
               <div className="whitespace-pre-wrap text-sm text-ink-100">{viewMail.body_text}</div>
             )}

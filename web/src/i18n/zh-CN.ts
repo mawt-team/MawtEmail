@@ -769,6 +769,7 @@ export const zhCN: Record<string, string> = {
   "contacts.edit_title": "编辑联系人",
   "contacts.delete": "删除",
   "contacts.save": "保存",
+  "contacts.email_invalid": "邮箱地址无效",
   "contacts.cancel": "取消",
   "contacts.empty": "暂无联系人。写信时输入的地址可在此保存,方便下次自动补全。",
   "contacts.name_ph": "姓名(可选)",

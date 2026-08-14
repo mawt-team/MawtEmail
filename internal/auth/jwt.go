@@ -34,13 +34,19 @@ type Claims struct {
 }
 
 // Issuer 负责令牌签发与校验。
+// 访问令牌与刷新令牌使用独立签名密钥:任一密钥泄露不影响另一类令牌,
+// 且 access 令牌无法被当作 refresh 令牌验签通过。
 type Issuer struct {
-	secret []byte
+	secret        []byte // 访问令牌 / 2FA 预令牌签名密钥
+	refreshSecret []byte // 刷新令牌签名密钥
 }
 
-// NewIssuer 创建令牌签发器。
-func NewIssuer(secret string) *Issuer {
-	return &Issuer{secret: []byte(secret)}
+// NewIssuer 创建令牌签发器。refreshSecret 为空时回退使用访问密钥(兼容旧配置)。
+func NewIssuer(accessSecret, refreshSecret string) *Issuer {
+	if refreshSecret == "" {
+		refreshSecret = accessSecret
+	}
+	return &Issuer{secret: []byte(accessSecret), refreshSecret: []byte(refreshSecret)}
 }
 
 // Sign 签发指定类型令牌。
@@ -61,7 +67,7 @@ func (i *Issuer) Sign(c Claims) (string, error) {
 		return "", err
 	}
 	seg := header + "." + base64.RawURLEncoding.EncodeToString(payload)
-	sig := i.sign(seg)
+	sig := i.signWith(i.keyFor(c.TokenType), seg)
 	return seg + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
@@ -95,6 +101,9 @@ func (i *Issuer) Issue2FA(userID int64, email string) (string, error) {
 }
 
 // Verify 校验令牌并返回载荷。
+// 按载荷中的 TokenType 选择对应密钥验签:refresh 用独立密钥,
+// access/2FA 用访问密钥;未知类型依次尝试全部密钥(兼容历史令牌)。
+// 载荷在验签通过前不返回,TokenType 篡改只会导致验签失败。
 func (i *Issuer) Verify(token string) (*Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -102,9 +111,6 @@ func (i *Issuer) Verify(token string) (*Claims, error) {
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return nil, ErrInvalidToken
-	}
-	if !hmac.Equal(i.sign(parts[0]+"."+parts[1]), sig) {
 		return nil, ErrInvalidToken
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -115,7 +121,21 @@ func (i *Issuer) Verify(token string) (*Claims, error) {
 	if err := json.Unmarshal(payload, &c); err != nil {
 		return nil, ErrInvalidToken
 	}
-	if c.ExpiresAt < time.Now().Unix() {
+	seg := parts[0] + "." + parts[1]
+	keys := [][]byte{i.secret}
+	if c.TokenType == TokenRefresh {
+		keys = [][]byte{i.refreshSecret}
+	} else if c.TokenType != TokenAccess && c.TokenType != Token2FA {
+		keys = [][]byte{i.secret, i.refreshSecret}
+	}
+	valid := false
+	for _, k := range keys {
+		if hmac.Equal(i.signWith(k, seg), sig) {
+			valid = true
+			break
+		}
+	}
+	if !valid || c.ExpiresAt < time.Now().Unix() {
 		return nil, ErrInvalidToken
 	}
 	return &c, nil
@@ -144,8 +164,16 @@ func (i *Issuer) RefreshPair(refresh string) (access, newRefresh string, err err
 	return access, newRefresh, err
 }
 
-func (i *Issuer) sign(data string) []byte {
-	h := hmac.New(sha256.New, i.secret)
+// keyFor 返回指定令牌类型对应的签名密钥。
+func (i *Issuer) keyFor(tokenType string) []byte {
+	if tokenType == TokenRefresh {
+		return i.refreshSecret
+	}
+	return i.secret
+}
+
+func (i *Issuer) signWith(key []byte, data string) []byte {
+	h := hmac.New(sha256.New, key)
 	_, _ = h.Write([]byte(data))
 	return h.Sum(nil)
 }

@@ -113,6 +113,16 @@ export const api = {
     request(path, { method: "POST", body: form }).then((r) => parse<T>(r)),
 };
 
+// logout 登出:撤销服务端当前会话(刷新令牌立即失效),失败也继续本地清理。
+export async function logout(): Promise<void> {
+  try {
+    await api.post("/auth/logout");
+  } catch {
+    /* 网络异常/会话已失效时忽略,本地清理兜底 */
+  }
+  useAuthStore.getState().clear();
+}
+
 // ---- 类型定义 ----
 export interface PublicConfig {
   registration_open: boolean;

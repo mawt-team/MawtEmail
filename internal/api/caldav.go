@@ -24,19 +24,28 @@ import (
 const caldavProdID = "-//MawtEmail//CalDAV//EN"
 
 // caldavUser 校验 Basic 认证并返回用户与域名(邮箱+密码,校验激活状态)。
+// 与 Web 登录共用同一套 IP 爆破防护(登录限流+连续失败锁定)。
 func (s *Server) caldavUser(r *http.Request) (*domain.User, string, bool) {
 	email, pass, ok := r.BasicAuth()
 	if !ok {
 		return nil, "", false
 	}
+	ip := s.clientIP(r)
+	now := time.Now()
+	if !s.limiter.allow(ip, now) {
+		return nil, "", false
+	}
 	u, dom, err := s.store.GetUserByEmail(r.Context(), email)
 	if err != nil || !u.IsActive {
+		s.limiter.fail(ip, now)
 		return nil, "", false
 	}
 	ok, err = auth.VerifyPassword(u.PasswordHash, pass)
 	if err != nil || !ok {
+		s.limiter.fail(ip, now)
 		return nil, "", false
 	}
+	s.limiter.success(ip)
 	return u, dom, true
 }
 

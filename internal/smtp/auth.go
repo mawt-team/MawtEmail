@@ -27,7 +27,8 @@ func parsePath(arg string) (string, error) {
 	}
 	addr := strings.TrimSuffix(strings.TrimPrefix(arg, "<"), ">")
 	addr = strings.TrimSpace(addr)
-	if addr == "" || strings.ContainsAny(addr, " \t<>") {
+	// 拒绝空白、尖括号与 CR/LF:地址后续会拼入自动回复等邮件头,CR/LF 会破坏头结构
+	if addr == "" || strings.ContainsAny(addr, " \t<>\r\n") {
 		return "", errors.New("非法地址")
 	}
 	if !strings.Contains(addr, "@") {

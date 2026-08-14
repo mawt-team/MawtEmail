@@ -28,6 +28,8 @@ external:
 
 auth:
   jwt_secret: "CHANGE_ME_RANDOM_STRING"
+  # 刷新令牌独立签名密钥(推荐 openssl rand -hex 32 单独生成;不填则回退使用 jwt_secret)
+  refresh_secret: "CHANGE_ME_ANOTHER_RANDOM_STRING"
 
 server:
   public_url: "https://mail.example.com"

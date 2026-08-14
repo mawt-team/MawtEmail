@@ -3,6 +3,7 @@ import { twMerge } from "tailwind-merge";
 import { X, ChevronLeft, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { useEffect, useRef, useState, forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { useI18n } from "@/i18n";
+import { sanitizeHtml } from "@/lib/sanitize";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -259,8 +260,14 @@ Textarea.displayName = "Textarea";
 
 export function RichTextEditor({ value, onChange, className }: { value: string; onChange: (value: string) => void; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (ref.current && ref.current.innerHTML !== value) ref.current.innerHTML = value; }, [value]);
-  return <div ref={ref} contentEditable suppressContentEditableWarning onInput={(e) => onChange(e.currentTarget.innerHTML)} className={cn("min-h-32 rounded border border-ink-700 bg-ink-950 p-3 text-sm text-ink-100 outline-none focus:border-accent-500", className)} />;
+  // 渲染侧净化:服务端/历史数据可能含脏 HTML(事件属性、script 等),赋值前必须过滤
+  useEffect(() => {
+    if (ref.current) {
+      const clean = sanitizeHtml(value);
+      if (ref.current.innerHTML !== clean) ref.current.innerHTML = clean;
+    }
+  }, [value]);
+  return <div ref={ref} contentEditable suppressContentEditableWarning onInput={(e) => onChange(sanitizeHtml(e.currentTarget.innerHTML))} className={cn("min-h-32 rounded border border-ink-700 bg-ink-950 p-3 text-sm text-ink-100 outline-none focus:border-accent-500", className)} />;
 }
 
 // ---- Select(与客户端同款) ----

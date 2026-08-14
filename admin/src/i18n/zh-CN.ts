@@ -234,6 +234,7 @@ export const zhCN: Record<string, string> = {
   "domains.delete_confirm": "删除该域将同时移除其下全部用户、别名与邮件组,确认删除?",
   "domains.delete_confirm_type": "请输入域名 {name} 以确认删除:",
   "users.title": "用户",
+  "users.limit_invalid": "额度字段必须是大于等于 0 的数字",
   "users.name": "用户名",
   "users.type": "用户类型",
   "users.quota": "配额",

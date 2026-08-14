@@ -305,6 +305,8 @@ func (s *Server) handleAdminListUserRoles(w http.ResponseWriter, r *http.Request
 }
 
 // handleAdminAddUserRole 为用户添加角色绑定(可带域级作用域)。
+// 提权防护:被授予角色的权限集必须是授予者自身权限集的子集,且作用域受授予者作用域约束,
+// 防止 roles.write 持有者自我提权到 super_admin(与 admin.go 创建用户的 is_admin 防护对齐)。
 func (s *Server) handleAdminAddUserRole(w http.ResponseWriter, r *http.Request) {
 	userID, err := parseID(r, "id")
 	if err != nil {
@@ -318,6 +320,24 @@ func (s *Server) handleAdminAddUserRole(w http.ResponseWriter, r *http.Request) 
 	if err := decodeJSON(r, &req); err != nil || req.RoleID <= 0 || req.DomainID < 0 {
 		writeErr(w, http.StatusBadRequest, "请提供角色与作用域")
 		return
+	}
+	// 提权防护:目标角色权限必须是授予者权限的子集(含作用域)
+	role, err := s.store.GetRoleByID(r.Context(), req.RoleID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "角色不存在")
+		return
+	}
+	actorPerms := permsFrom(r)
+	for _, code := range role.Permissions {
+		if req.DomainID == 0 {
+			if !actorPerms.Global(code) {
+				writeErr(w, http.StatusForbidden, "无权授予超出自身权限范围的全局角色")
+				return
+			}
+		} else if !actorPerms.ForDomain(code, req.DomainID) {
+			writeErr(w, http.StatusForbidden, "无权授予超出自身权限范围的角色")
+			return
+		}
 	}
 	if err := s.store.AddUserRoleBinding(r.Context(), currentUserID(r), userID, req.RoleID, req.DomainID); err != nil {
 		switch err {

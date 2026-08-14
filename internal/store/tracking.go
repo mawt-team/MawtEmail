@@ -37,9 +37,14 @@ type TrackingListFilter struct {
 func trackingListWhere(userID int64, f TrackingListFilter) ([]string, []any) {
 	conds := []string{"t.user_id = $1", "NOT t.is_deleted", "NOT m.is_deleted"}
 	args := []any{userID}
-	add := func(format string, val any) {
-		args = append(args, val)
-		conds = append(conds, fmt.Sprintf(format, len(args)))
+	add := func(format string, vals ...any) {
+		start := len(args) + 1
+		args = append(args, vals...)
+		placeholders := make([]any, 0, len(vals))
+		for i := range vals {
+			placeholders = append(placeholders, start+i)
+		}
+		conds = append(conds, fmt.Sprintf(format, placeholders...))
 	}
 	switch f.Status {
 	case "read":
@@ -51,7 +56,7 @@ func trackingListWhere(userID int64, f TrackingListFilter) ([]string, []any) {
 		conds = append(conds, "m.important")
 	}
 	if f.Search != "" {
-		add(`(m.subject ILIKE $%d OR t.recipient ILIKE $%d)`, "%"+f.Search+"%")
+		add(`(m.subject ILIKE $%d OR t.recipient ILIKE $%d)`, "%"+f.Search+"%", "%"+f.Search+"%")
 	}
 	return conds, args
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ShieldAlert, RefreshCw, Lock, Unlock, History } from "lucide-react";
 import { api } from "@/api/client";
-import { Badge, Button, Card, PageHeader, Pagination, Table, TableEmpty, Tr, Td, toast, cn } from "@/components/ui";
+import { Badge, Button, Card, PageHeader, Pagination, Table, TableEmpty, Tr, Td, toast, cn, ConfirmModal } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -69,6 +69,9 @@ export default function Security() {
     }
   }
 
+  // 待解锁的 IP(二次确认)
+  const [unlockTarget, setUnlockTarget] = useState<string | null>(null);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -113,7 +116,7 @@ export default function Security() {
                   {canUnlock && (
                     <button
                       className="ml-auto inline-flex items-center gap-1 text-ink-400 hover:text-ink-100 cursor-pointer"
-                      onClick={() => unlockIP(l.ip)}
+                      onClick={() => setUnlockTarget(l.ip)}
                     >
                       <Unlock className="size-3.5" /> {t("security.unlock")}
                     </button>
@@ -165,6 +168,18 @@ export default function Security() {
           {review.length === 0 && <TableEmpty colSpan={5} title={t("security.review_empty")} />}
           <Pagination page={reviewPage} total={reviewTotal} pageSize={REVIEW_PAGE_SIZE} onChange={setReviewPage} />
         </Card>
+      )}
+
+      {/* 解锁 IP 二次确认 */}
+      {unlockTarget && (
+        <ConfirmModal
+          title={t("security.unlock")}
+          message={unlockTarget}
+          confirmLabel={t("security.unlock")}
+          cancelLabel={t("common.cancel")}
+          onConfirm={() => void unlockIP(unlockTarget)}
+          onClose={() => setUnlockTarget(null)}
+        />
       )}
     </div>
   );

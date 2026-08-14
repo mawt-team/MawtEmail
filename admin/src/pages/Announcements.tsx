@@ -65,15 +65,18 @@ function UserPicker({ selected, onChange }: { selected: UserBrief[]; onChange: (
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const seqRef = useRef(0); // 搜索请求序号(防竞态)
 
   useEffect(() => {
     if (!query.trim()) { setResults([]); setLoading(false); return; }
     setLoading(true);
     const timer = setTimeout(() => {
+      // 请求序号防竞态:快速输入时旧响应晚到不会覆盖新结果
+      const seq = ++seqRef.current;
       api.get<UserBrief[]>(`/admin/announcements/users?q=${encodeURIComponent(query.trim())}`)
-        .then((u) => setResults(u ?? []))
-        .catch(() => setResults([]))
-        .finally(() => setLoading(false));
+        .then((u) => { if (seq === seqRef.current) setResults(u ?? []); })
+        .catch(() => { if (seq === seqRef.current) setResults([]); })
+        .finally(() => { if (seq === seqRef.current) setLoading(false); });
     }, 300);
     return () => clearTimeout(timer);
   }, [query]);

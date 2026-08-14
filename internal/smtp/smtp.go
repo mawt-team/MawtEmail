@@ -15,7 +15,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/auth"
@@ -28,67 +27,14 @@ const MaxMessageSize = 25 << 20
 // maxLine 限制单行命令长度(含 AUTH 凭据),防恶意超长行耗尽内存。
 const maxLine = 64 * 1024
 
+// maxDataLine 限制 DATA 阶段单行长度,防无换行超长数据流耗尽内存(RFC 5322 行上限 998 字符,1 MiB 已远超合法值)。
+const maxDataLine = 1 << 20
+
 // maxConns 是单监听器的最大并发连接数,超出即拒绝新连接(防 FD/goroutine 耗尽)。
 const maxConns = 256
 
 // maxRcpts 是单封邮件最大收件人数,防超大信封放大内存/DB 压力。
 const maxRcpts = 1000
-
-// authGuard 按 IP 限制 AUTH 尝试:连续失败锁定,防 SMTP 端口暴力破解。
-// 纯内存实现,适合单实例部署。
-type authGuard struct {
-	mu    sync.Mutex
-	fails map[string]*authFailState
-}
-
-// authFailState 是单个 IP 的认证失败状态。
-type authFailState struct {
-	fails       int
-	lockedUntil time.Time
-}
-
-func newAuthGuard() *authGuard {
-	return &authGuard{fails: make(map[string]*authFailState)}
-}
-
-// blocked 判断 IP 是否处于认证锁定中。
-func (g *authGuard) blocked(ip string, now time.Time) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	st := g.fails[ip]
-	if st == nil {
-		return false
-	}
-	if now.Before(st.lockedUntil) {
-		return true
-	}
-	if !st.lockedUntil.IsZero() {
-		delete(g.fails, ip) // 锁定期已过,重置
-	}
-	return false
-}
-
-// fail 记录一次认证失败;连续失败达到阈值后锁定 IP。
-func (g *authGuard) fail(ip string, now time.Time) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	st := g.fails[ip]
-	if st == nil {
-		st = &authFailState{}
-		g.fails[ip] = st
-	}
-	st.fails++
-	if st.fails >= 5 {
-		st.lockedUntil = now.Add(15 * time.Minute)
-	}
-}
-
-// clear 清除认证成功 IP 的失败计数。
-func (g *authGuard) clear(ip string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.fails, ip)
-}
 
 // Message 是一封由 SMTP 会话收到的邮件。
 type Message struct {
@@ -146,8 +92,7 @@ type Server struct {
 	Metrics             *metrics.Registry                                     // 非空时记录收发量指标
 	AuthLimiter         *auth.LoginLimiter
 
-	authGuard *authGuard    // AUTH 防爆破(按 IP 失败锁定),ListenAndServe 时初始化
-	connSem   chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
+	connSem chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
 }
 
 // ListenAndServe 监听并服务 SMTP 连接,直到 ctx 取消。
@@ -158,9 +103,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 	s.Logger.Info("SMTP 服务启动", "addr", s.Addr)
 	defer ln.Close()
-	if s.authGuard == nil {
-		s.authGuard = newAuthGuard()
-	}
 	if s.connSem == nil {
 		s.connSem = make(chan struct{}, maxConns)
 	}
@@ -300,7 +242,7 @@ func (s *session) readData() ([]byte, error) {
 	s.msgBuf.Reset()
 
 	for {
-		line, err := s.reader.ReadString('\n')
+		line, err := s.readDataLine()
 		if err != nil {
 			// 容错:连接在数据末尾关闭且已有内容时,按正常结束处理;
 			// 但需记录警告,避免截断邮件静默投递无从追踪。
@@ -311,8 +253,9 @@ func (s *session) readData() ([]byte, error) {
 			}
 			return nil, err
 		}
-		// 去除行尾换行,识别终止点
-		trimmed := strings.TrimRight(line, "\r\n")
+		// 去除行尾换行(只剥一个标准行尾,保留正文其余字节原样),识别终止点
+		trimmed := strings.TrimSuffix(line, "\n")
+		trimmed = strings.TrimSuffix(trimmed, "\r")
 		if trimmed == "." {
 			break
 		}
@@ -327,6 +270,24 @@ func (s *session) readData() ([]byte, error) {
 		s.msgBuf.WriteString("\r\n")
 	}
 	return s.msgBuf.Bytes(), nil
+}
+
+// readDataLine 读取 DATA 阶段的一行内容,单行长度受限(防无界内存累积)。
+func (s *session) readDataLine() (string, error) {
+	var buf bytes.Buffer
+	for {
+		frag, err := s.reader.ReadSlice('\n')
+		buf.Write(frag)
+		if err == nil {
+			return buf.String(), nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return "", err
+		}
+		if buf.Len() > maxDataLine {
+			return "", fmt.Errorf("邮件单行过长(%d 字节)", buf.Len())
+		}
+	}
 }
 
 func (s *session) reply(code int, text string) {

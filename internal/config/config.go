@@ -127,8 +127,11 @@ type ExternalConfig struct {
 
 // AuthConfig 配置认证。
 type AuthConfig struct {
-	// JWTSecret 用于签发/校验访问令牌。
+	// JWTSecret 用于签发/校验访问令牌与 2FA 预令牌,并派生外部账号密码的加密密钥。
 	JWTSecret string `yaml:"jwt_secret"`
+	// RefreshSecret 用于签发/校验刷新令牌,与访问令牌密钥分离;
+	// 未配置时回退使用 JWTSecret(兼容旧配置)。
+	RefreshSecret string `yaml:"refresh_secret"`
 }
 
 // ServerConfig 配置对外服务信息。
@@ -281,6 +284,7 @@ func (c *Config) applyEnv() {
 	set("EXTERNAL_INSECURE_SKIP_VERIFY", func(v string) { c.External.InsecureSkipVerify = v == "true" || v == "1" })
 	set("EXTERNAL_MAX_MESSAGE_BYTES", func(v string) { c.External.MaxMessageBytes = atoi64Or(v, c.External.MaxMessageBytes) })
 	set("JWT_SECRET", func(v string) { c.Auth.JWTSecret = v })
+	set("REFRESH_SECRET", func(v string) { c.Auth.RefreshSecret = v })
 	set("PUBLIC_URL", func(v string) { c.Server.PublicURL = v })
 	set("DOMAIN", func(v string) { c.Server.PrimaryDomain = v })
 	set("MIGRATIONS_DIR", func(v string) { c.MigrationsDir = v })

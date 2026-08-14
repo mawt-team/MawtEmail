@@ -4,7 +4,7 @@ import { Avatar, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useNavigate } from "react-router-dom";
 import { useI18n } from "@/i18n";
-import { api } from "@/api/client";
+import { api, logout as apiLogout } from "@/api/client";
 
 // UserMenu:头像 + 下拉(个人中心/登出),IconRail 与移动端顶栏共用
 export function UserMenu({
@@ -15,7 +15,6 @@ export function UserMenu({
   dropClass?: string;
 }) {
   const user = useAuthStore((s) => s.user);
-  const clear = useAuthStore((s) => s.clear);
   const navigate = useNavigate();
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -30,8 +29,8 @@ export function UserMenu({
   }, []);
 
   function logout() {
-    clear();
-    navigate("/login", { replace: true });
+    // 撤销服务端会话(刷新令牌失效)后清理本地状态并回登录页
+    void apiLogout().then(() => navigate("/login", { replace: true }));
   }
 
   return (

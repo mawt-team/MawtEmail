@@ -68,7 +68,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		var err error
-		req, files, err = parseMultipartSend(r, maxAtt)
+		req, files, err = parseMultipartSend(w, r, maxAtt)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -457,7 +457,7 @@ func (s *Server) threadReferences(r *http.Request, userID int64, inReplyTo strin
 
 // parseMultipartSend 流式解析 multipart/form-data 发信请求(附件入库内存)。
 // maxAtt 为单个附件大小上限(字节),0(不限)由调用方转为 noAttachmentLimit。
-func parseMultipartSend(r *http.Request, maxAtt int64) (sendRequest, []mailparse.AttachmentFile, error) {
+func parseMultipartSend(w http.ResponseWriter, r *http.Request, maxAtt int64) (sendRequest, []mailparse.AttachmentFile, error) {
 	var req sendRequest
 	var files []mailparse.AttachmentFile
 
@@ -466,7 +466,7 @@ func parseMultipartSend(r *http.Request, maxAtt int64) (sendRequest, []mailparse
 	if bodyCap > multipartBodyCap {
 		bodyCap = multipartBodyCap
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, bodyCap)
+	r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return req, nil, fmt.Errorf("解析 multipart 失败")

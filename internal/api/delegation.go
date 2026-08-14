@@ -100,6 +100,11 @@ func (s *Server) handleListDelegatedMails(w http.ResponseWriter, r *http.Request
 	if folder == "" {
 		folder = "inbox"
 	}
+	// 与主流程 handleListMails 一致:文件夹名白名单校验
+	if !s.isValidFolder(r, folder) {
+		writeErr(w, http.StatusBadRequest, "无效的文件夹名")
+		return
+	}
 	items, total, err := s.store.ListMails(r.Context(), grantorID, folder, page, size, "", "", 0)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询邮件失败")

@@ -45,6 +45,9 @@ const idlePollInterval = 500 * time.Millisecond
 // readIdle 是普通连接的最长读等待,超时断开。
 const readIdle = 30 * time.Minute
 
+// maxConns 是单监听器的最大并发连接数,超出即拒绝新连接(防 FD/goroutine 耗尽,与 SMTP 一致)。
+const maxConns = 256
+
 // Server 是 IMAP 服务。
 type Server struct {
 	Addr        string
@@ -58,6 +61,8 @@ type Server struct {
 	TLSConfig   *tls.Config      // 非空时优先使用(支持 GetCertificate 动态证书,如 ACME)
 	ImplicitTLS bool             // 为 true 时连接建立后直接进行 TLS 握手(993 IMAPS)
 	AuthLimiter *auth.LoginLimiter
+
+	connSem chan struct{} // 并发连接数信号量,ListenAndServe 时初始化
 }
 
 // ListenAndServe 监听并服务 IMAP 连接,直到 ctx 取消。
@@ -71,6 +76,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		_ = ln.Close()
 	}()
 	s.Logger.Info("IMAP 服务启动", "addr", s.Addr)
+	if s.connSem == nil {
+		s.connSem = make(chan struct{}, maxConns)
+	}
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -79,7 +87,18 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 			}
 			continue
 		}
-		go s.serve(ctx, conn)
+		// 并发连接数限制:达到上限直接关闭新连接,防 FD/goroutine 耗尽
+		select {
+		case s.connSem <- struct{}{}:
+		default:
+			s.Logger.Warn("IMAP 连接数达上限,拒绝新连接", "remote", conn.RemoteAddr().String())
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() { <-s.connSem }()
+			s.serve(ctx, c)
+		}(conn)
 	}
 }
 
@@ -142,7 +161,8 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 	ses.reply("* OK MawtEmail IMAP4rev1 server ready")
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(readIdle))
+		// 读、写共用超时:防止慢读客户端让 FETCH 大响应永久阻塞写缓冲
+		_ = conn.SetDeadline(time.Now().Add(readIdle))
 		line, err := ses.readLine()
 		if err != nil {
 			return
@@ -713,6 +733,10 @@ func (ses *session) subscribe(tag, cmd, arg string) {
 		return
 	}
 	folder := dbFolder(args[0])
+	if !validMailboxName(folder) {
+		ses.bad(tag, "非法的文件夹名: "+args[0])
+		return
+	}
 	exists, err := ses.srv.Store.MailboxExists(ses.ctx, ses.userID, folder)
 	if err != nil || !exists {
 		ses.no(tag, "文件夹不存在: "+folderName(folder))
@@ -840,6 +864,10 @@ func (ses *session) statusMailbox(tag, arg string) {
 	folder := dbFolder(arg[:sp])
 	itemsArg := strings.TrimSpace(arg[sp+1:])
 	itemsArg = strings.Trim(itemsArg, "() \t")
+	if !validMailboxName(folder) {
+		ses.bad(tag, "非法的文件夹名")
+		return
+	}
 	exists, err := ses.srv.Store.MailboxExists(ses.ctx, ses.userID, folder)
 	if err != nil || !exists {
 		ses.no(tag, "文件夹不存在: "+folderName(folder))
@@ -920,6 +948,10 @@ func (ses *session) createMailbox(tag, arg string) {
 // deleteMailbox 处理 DELETE(仅允许删除自定义文件夹,内置文件夹受保护)。
 func (ses *session) deleteMailbox(tag, arg string) {
 	folder := dbFolder(arg)
+	if !validMailboxName(folder) {
+		ses.bad(tag, "非法的文件夹名: "+arg)
+		return
+	}
 	if isBuiltinFolder(folder) {
 		ses.no(tag, "内置文件夹不可删除")
 		return

@@ -56,7 +56,7 @@ func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router
 		store:          st,
 		storage:        s,
 		router:         r,
-		issuer:         auth.NewIssuer(cfg.Auth.JWTSecret),
+		issuer:         auth.NewIssuer(cfg.Auth.JWTSecret, cfg.Auth.RefreshSecret),
 		hostname:       cfg.SMTP.Hostname,
 		logger:         logger,
 		limiter:        newLoginLimiter(),
@@ -139,6 +139,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAdminLogin)
 	mux.HandleFunc("POST /api/v1/auth/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/v1/auth/admin-2fa", s.handleAdminTwoFA)
+	mux.Handle("POST /api/v1/auth/logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
 	mux.Handle("GET /api/v1/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
 	// 站点品牌(登录页与浏览器标签用,无需认证)与 /favicon.ico 首帧图标兑底
 	mux.HandleFunc("GET /api/v1/public/brand", s.handlePublicBrand)
@@ -182,6 +183,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/captcha", s.handleNewCaptcha)
 	mux.HandleFunc("POST /api/v1/auth/verify-code", s.handleSendVerifyCode)
 	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
+	mux.Handle("POST /api/v1/auth/logout", s.requireAuth(http.HandlerFunc(s.handleLogout)))
 	// 公开协议列表(关于我们页)与公开协议 HTML 页面(无鉴权;内容由管理端维护)
 	mux.HandleFunc("GET /api/v1/agreements", s.handleListAgreements)
 	mux.HandleFunc("GET /agreements/{id}", s.handleAgreementPage)
@@ -496,6 +498,10 @@ func (s *Server) protectedRoutes() http.Handler {
 // logMiddleware 记录请求日志,并兜底捕获处理器 panic(避免直接断开连接导致前端只看到网络错误)。
 func logMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 全局安全响应头:防点击劫持/浏览器 MIME 嗅探/跨域 Referer 泄露
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		start := time.Now()
 		defer func() {
 			if v := recover(); v != nil {

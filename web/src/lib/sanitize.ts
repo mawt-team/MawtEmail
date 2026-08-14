@@ -130,7 +130,8 @@ export function sanitizeHtml(html: string): string {
           // 安全浏览沙箱:外链改写为本地跳转确认页(显示真实域名 + 风险提示)
           if (name === "href" && tag === "a") {
             const href = el.getAttribute("href");
-            if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+            // 大小写不敏感判断协议(与 safeUrl 归一化一致),防 HTTP:// 等大写形式绕过确认页重写
+            if (href && /^https?:\/\//i.test(href.trim())) {
               try {
                 const url = new URL(href);
                 // 仅外部链接改写;同域链接保持原样
@@ -154,4 +155,21 @@ export function sanitizeHtml(html: string): string {
   };
   walk(doc.body);
   return doc.body.innerHTML;
+}
+
+// interceptRemoteImages 拦截远程图片(http/https):记录原地址后移除 src,
+// 防止 HTML 邮件加载外部资源泄露隐私(参考网易「已屏蔽远程图片」)。
+export function interceptRemoteImages(html: string): { html: string; count: number } {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const imgs = Array.from(doc.querySelectorAll("img"));
+  let count = 0;
+  for (const img of imgs) {
+    const src = img.getAttribute("src") || "";
+    if (/^https?:\/\//i.test(src)) {
+      count++;
+      img.setAttribute("data-orig-src", src);
+      img.removeAttribute("src");
+    }
+  }
+  return { html: doc.body.innerHTML, count };
 }

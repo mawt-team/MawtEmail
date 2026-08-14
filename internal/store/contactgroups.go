@@ -67,18 +67,25 @@ func (s *Store) RenameContactGroup(ctx context.Context, actor, userID, id int64,
 
 // DeleteContactGroup 删除联系人组(级联软删成员)。actor 为操作人。
 func (s *Store) DeleteContactGroup(ctx context.Context, actor, userID, id int64) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE contact_group_members SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
-		       updated_by = $2, updated_at = now()
-		WHERE group_id = $1 AND NOT is_deleted`, id, actor)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE contact_group_members SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		       updated_by = $2, updated_at = now()
+		WHERE group_id = $1 AND NOT is_deleted`, id, actor); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
 		UPDATE contact_groups SET is_deleted = TRUE, deleted_by = $3, deleted_at = now(),
 		       updated_by = $3, updated_at = now()
-		WHERE id = $1 AND user_id = $2 AND NOT is_deleted`, id, userID, actor)
-	return translateErr(err)
+		WHERE id = $1 AND user_id = $2 AND NOT is_deleted`, id, userID, actor); err != nil {
+		return translateErr(err)
+	}
+	return tx.Commit(ctx)
 }
 
 // AddContactToGroup 把联系人加入分组(幂等)。actor 为操作人。

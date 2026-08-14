@@ -102,12 +102,13 @@ export function applyAppearance(s: Appearance & { theme: Theme }) {
   el.dataset.font = s.font;
   el.dataset.fontSize = s.fontSize;
   el.dataset.radius = s.radius;
-  // 自定义皮肤:覆盖 accent CSS 变量(对标网易「个性皮肤」,本项目免费)
-  if (s.accent === "custom" && s.customAccent) {
-    el.style.setProperty("--t-accent-600", s.customAccent);
-    el.style.setProperty("--t-accent-500", s.customAccent);
-    el.style.setProperty("--t-accent-400", s.customAccent);
-    el.style.setProperty("--t-accent-300", s.customAccent);
+  // 自定义皮肤:覆盖 accent CSS 变量(仅接受 #RRGGBB 色值,防注入 url() 等任意 CSS)
+  if (s.accent === "custom" && s.customAccent && /^#[0-9a-fA-F]{6}$/.test(s.customAccent.trim())) {
+    const accent = s.customAccent.trim();
+    el.style.setProperty("--t-accent-600", accent);
+    el.style.setProperty("--t-accent-500", accent);
+    el.style.setProperty("--t-accent-400", accent);
+    el.style.setProperty("--t-accent-300", accent);
   } else {
     el.style.removeProperty("--t-accent-600");
     el.style.removeProperty("--t-accent-500");
@@ -118,7 +119,8 @@ export function applyAppearance(s: Appearance & { theme: Theme }) {
   // 仅接受合法图片 data URL 或 hex 色值,防任意字符串注入 CSS url()
   if (s.accent === "custom" && s.customBg) {
     const bg = s.customBg.trim();
-    const isImage = /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(bg);
+    // 校验完整 base64 主体字符集,防 data URL 前缀后拼接任意 CSS 载荷
+    const isImage = /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(bg);
     const isColor = /^#[0-9a-fA-F]{3,8}$/.test(bg);
     if (isImage) {
       // 图片背景:设到 body 背景,覆盖默认底色

@@ -54,8 +54,9 @@ func (s *Store) ConsumeRecoveryCode(ctx context.Context, userID int64, code stri
 	defer tx.Rollback(ctx)
 
 	var codes []string
+	// FOR UPDATE 行锁:防止两个并发请求用同一恢复码各读一份列表、后写覆盖先写导致一次性码被重复使用
 	if err := tx.QueryRow(ctx, `
-		SELECT recovery_codes FROM users WHERE id = $1 AND is_active AND NOT is_deleted`, userID).
+		SELECT recovery_codes FROM users WHERE id = $1 AND is_active AND NOT is_deleted FOR UPDATE`, userID).
 		Scan(&codes); err != nil {
 		if err == pgx.ErrNoRows {
 			return false, nil

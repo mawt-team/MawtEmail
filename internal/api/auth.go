@@ -353,6 +353,21 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"token": token, "refresh_token": newRefresh})
 }
 
+// handleLogout 登出:撤销当前会话(刷新令牌立即失效,防登出后被重放)。
+// 幂等:会话已撤销时同样返回成功。
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	c := claimsFrom(r)
+	if c == nil {
+		writeErr(w, http.StatusUnauthorized, "缺少访问令牌")
+		return
+	}
+	if err := s.store.RevokeSessionByAccessJTI(r.Context(), c.UserID, store.HashToken(c.JTI)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "登出失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"logged_out": true})
+}
+
 // requireAuth 校验 Authorization: Bearer <token> 并注入载荷到上下文。
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

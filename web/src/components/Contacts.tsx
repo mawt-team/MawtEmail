@@ -461,8 +461,14 @@ export default function Contacts({ onCompose, onOpenMail }: {
   }, []);
 
   async function save() {
+    // 客户端兜底:邮箱非空且格式合法(与服务端校验一致,防绕过原生控件)
+    const emailClean = email.trim();
+    if (!emailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailClean)) {
+      toast(t("contacts.email_invalid"));
+      return;
+    }
     try {
-      const body = { email, name, phone, company, note, birthday: birthday || null };
+      const body = { email: emailClean, name, phone, company, note, birthday: birthday || null };
       const saved = editing
         ? await api.put<Contact>(`/contacts/${editing.id}`, body)
         : await api.post<Contact>("/contacts", body);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { LayoutDashboard, Globe, Users, Send, FileBarChart, ShieldCheck, Activity, ShieldAlert, Sun, Moon, Languages, LogOut, Settings2, MailOpen, Palette, FileText, Tags, Megaphone, KeyRound } from "lucide-react";
 import { cn } from "@/components/ui";
-import { api } from "@/api/client";
+import { api, logout as apiLogout } from "@/api/client";
 import AppearancePanel from "@/components/AppearancePanel";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
@@ -14,7 +14,6 @@ import { useNavigate } from "react-router-dom";
 // 导航按 RBAC 权限码裁剪;is_admin 兼容回退视为全权限
 export default function AdminShell() {
   const user = useAuthStore((s) => s.user);
-  const clear = useAuthStore((s) => s.clear);
   const permissions = useAuthStore((s) => s.permissions);
   const appearance = useThemeStore();
   const brandName = useBrand((s) => s.siteName);
@@ -59,8 +58,8 @@ export default function AdminShell() {
   ].filter((n) => can(n.perms));
 
   function logout() {
-    clear();
-    navigate("/login", { replace: true });
+    // 撤销服务端会话(刷新令牌失效)后清理本地状态并回登录页
+    void apiLogout().then(() => navigate("/login", { replace: true }));
   }
 
   return (

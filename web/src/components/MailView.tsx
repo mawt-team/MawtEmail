@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Mail as MailIcon, Trash2, Reply, ReplyAll, Forward, MailOpen, MailCheck, Paperclip, Download, Star, Pin, Printer, Undo2, Eye, X, Send, CheckSquare, CalendarClock, ShieldAlert, Flag, AlarmClock, VolumeX, Volume2, Languages, LockKeyhole, MoreHorizontal, ChevronRight, AlertTriangle } from "lucide-react";
 import { Avatar, Button, ConfirmModal, EmptyState, PasswordInput, Spinner, cn, toast } from "@/components/ui";
 import { formatTime } from "@/components/MailList";
-import { sanitizeHtml } from "@/lib/sanitize";
+import { sanitizeHtml, interceptRemoteImages } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
 import { api } from "@/api/client";
 import { useI18n } from "@/i18n";
@@ -981,19 +981,4 @@ function escHtml(s: string): string {
     .replace(/\n/g, "<br/>");
 }
 
-// interceptRemoteImages 拦截远程图片(http/https):记录原地址后移除 src,
-// 防止 HTML 邮件加载外部资源泄露隐私(参考网易「已屏蔽远程图片」)。
-function interceptRemoteImages(html: string): { html: string; count: number } {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const imgs = Array.from(doc.querySelectorAll("img"));
-  let count = 0;
-  for (const img of imgs) {
-    const src = img.getAttribute("src") || "";
-    if (/^https?:\/\//i.test(src)) {
-      count++;
-      img.setAttribute("data-orig-src", src);
-      img.removeAttribute("src");
-    }
-  }
-  return { html: doc.body.innerHTML, count };
-}
+// interceptRemoteImages 已移至 lib/sanitize 导出(委托邮件预览共用)

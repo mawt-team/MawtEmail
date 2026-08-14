@@ -49,6 +49,8 @@ services:
       MAWT_SMTP_HOSTNAME: ${MAWT_SMTP_HOSTNAME:-mail.example.com}
       MAWT_SMTP_IMAPS_ADDR: ":993"
       MAWT_JWT_SECRET: ${MAWT_JWT_SECRET:?请在 .env 中设置 MAWT_JWT_SECRET}
+      # 刷新令牌独立签名密钥(可选;留空回退 MAWT_JWT_SECRET)
+      MAWT_REFRESH_SECRET: ${MAWT_REFRESH_SECRET:-}
       MAWT_PUBLIC_URL: ${MAWT_PUBLIC_URL:-https://mail.example.com}
       MAWT_DKIM_ENABLED: "true"
       MAWT_DKIM_SELECTOR: ${MAWT_DKIM_SELECTOR:-mawtemail}

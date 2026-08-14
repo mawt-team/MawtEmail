@@ -760,6 +760,7 @@ export const enUS: Record<string, string> = {
   "contacts.edit_title": "Edit contact",
   "contacts.delete": "Delete",
   "contacts.save": "Save",
+  "contacts.email_invalid": "Invalid email address",
   "contacts.cancel": "Cancel",
   "contacts.empty": "No contacts yet. Addresses you type while composing can be saved here for autocomplete.",
   "contacts.name_ph": "Name (optional)",

@@ -179,9 +179,17 @@ func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID 
 			return false, nil
 		}
 	}
+	// 代收邮件同样占用配额:原子预扣,超出时跳过该封(与去重跳过语义一致)
+	if err := st.TryReserveUsedBytes(ctx, userID, int64(len(raw))); err != nil {
+		if errors.Is(err, store.ErrQuotaExceeded) {
+			return false, nil // 配额不足,跳过本封不阻塞后续
+		}
+		return false, err
+	}
 	// 写入收件箱(new),索引 folder 按目标
 	name, err := ms.SaveMessage(domainName, u.LocalPart, raw)
 	if err != nil {
+		_ = st.AdjustUsedBytes(ctx, 0, userID, -int64(len(raw))) // 文件未写,回退预扣
 		return false, err
 	}
 	rel := "new/" + name
@@ -207,9 +215,9 @@ func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID 
 		Priority:          meta.Priority,
 		ExternalAccountID: externalID,
 	}); err != nil {
+		_ = st.AdjustUsedBytes(ctx, 0, userID, -int64(len(raw))) // 索引失败,回退预扣
 		return false, err
 	}
-	_ = st.AdjustUsedBytes(ctx, 0, userID, int64(len(raw)))
 	// 自动化钩子:过滤规则/自动回复/自动转发与本地投递保持一致(仅在新增邮件时触发)
 	if AutomationHook != nil && meta.FromAddress != "" {
 		AutomationHook(ctx, domainName, u, meta.FromAddress, rel, raw)

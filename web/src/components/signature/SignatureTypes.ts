@@ -71,6 +71,15 @@ function escHtml(s: string): string {
     .replace(/\n/g, "<br/>");
 }
 
+// escAttr 转义 HTML 属性值(含双引号),防拼接进属性时逃逸注入
+function escAttr(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 function infoLines(info: SignatureInfo): string[] {
   const parts: string[] = [];
   if (info.title) parts.push(info.title);
@@ -95,7 +104,7 @@ export function buildSignatureHtml(metadata: SignatureMetadata): string {
   if (metadata.style === "style1") {
     // 左侧头像 + 右侧信息
     const avatarHtml = avatarUrl
-      ? `<img src="${avatarUrl}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;" />`
+      ? `<img src="${escAttr(avatarUrl)}" style="width:64px;height:64px;border-radius:50%;object-fit:cover;" />`
       : `<div style="width:64px;height:64px;border-radius:50%;background:#93c5fd;"></div>`;
     return `<div style="display:flex;align-items:flex-start;gap:16px;font-family:system-ui,sans-serif;">
       <div>${avatarHtml}</div>
@@ -109,7 +118,7 @@ export function buildSignatureHtml(metadata: SignatureMetadata): string {
   if (metadata.style === "style2") {
     // 上方头像+名称,下方信息
     const avatarHtml = avatarUrl
-      ? `<img src="${avatarUrl}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;" />`
+      ? `<img src="${escAttr(avatarUrl)}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;" />`
       : `<div style="width:48px;height:48px;border-radius:50%;background:#93c5fd;"></div>`;
     return `<div style="font-family:system-ui,sans-serif;">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">

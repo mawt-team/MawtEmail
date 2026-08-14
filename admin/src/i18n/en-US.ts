@@ -234,6 +234,7 @@ export const enUS: Record<string, string> = {
   "domains.delete_confirm": "Deleting this domain removes all its users, aliases and groups. Continue?",
   "domains.delete_confirm_type": "Type the domain name {name} to confirm deletion:",
   "users.title": "Users",
+  "users.limit_invalid": "Limit fields must be non-negative numbers",
   "users.name": "Username",
   "users.type": "Type",
   "users.quota": "Quota",

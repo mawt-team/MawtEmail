@@ -465,7 +465,18 @@ func (s *Store) SetUserActive(ctx context.Context, actor, id int64, active bool)
 	return err
 }
 
-// DeleteUser 软删除用户,并级联软删其邮件索引、偏好、过滤规则、通讯录、日历与 IMAP 文件夹。actor 为操作人。
+// userCascadeTables 是 DeleteUser/RestoreUser 级联处理(软删/恢复)的用户私有业务表清单。
+// 均为含 user_id 列且具备标准 8 字段的业务表;追加型日志/队列表(login_audit 等)不入清单。
+var userCascadeTables = []string{
+	"mail_messages", "user_prefs", "mail_filters", "contacts", "calendar_events", "imap_state",
+	"external_accounts", "mail_templates", "signatures", "tasks", "notes",
+	"mail_auto_rules", "mail_aggregate_rules", "contact_groups", "cloud_files", "cloud_folders",
+	"mail_labels", "label_groups", "saved_searches", "mail_tracking", "mail_lock_rules",
+	"imap_subscriptions", "user_notifications", "alias_requests",
+	"mail_list_settings", "mail_list_mentions", "mail_list_join_requests",
+}
+
+// DeleteUser 软删除用户,并级联软删其全部私有业务数据(见 userCascadeTables)、撤销会话。actor 为操作人。
 func (s *Store) DeleteUser(ctx context.Context, actor, id int64) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -473,12 +484,38 @@ func (s *Store) DeleteUser(ctx context.Context, actor, id int64) error {
 	}
 	defer tx.Rollback(ctx)
 
-	for _, table := range []string{"mail_messages", "user_prefs", "mail_filters", "contacts", "calendar_events", "imap_state"} {
+	for _, table := range userCascadeTables {
 		if _, err := tx.Exec(ctx,
 			`UPDATE `+table+` SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
 			 updated_by = $2, updated_at = now() WHERE user_id = $1 AND NOT is_deleted`, id, actor); err != nil {
 			return err
 		}
+	}
+	// 级联软删无 user_id 列的关联表(按归属路由)
+	assoc := []string{
+		`UPDATE contact_group_members SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now()
+		 WHERE group_id IN (SELECT id FROM contact_groups WHERE user_id = $1) AND NOT is_deleted`,
+		`UPDATE mail_label_links SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now()
+		 WHERE mail_id IN (SELECT id FROM mail_messages WHERE user_id = $1) AND NOT is_deleted`,
+		`UPDATE calendar_shares SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now()
+		 WHERE (owner_id = $1 OR sharee_id = $1) AND NOT is_deleted`,
+		`UPDATE delegations SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
+		 updated_by = $2, updated_at = now()
+		 WHERE (grantor_id = $1 OR grantee_id = $1) AND NOT is_deleted`,
+	}
+	for _, q := range assoc {
+		if _, err := tx.Exec(ctx, q, id, actor); err != nil {
+			return err
+		}
+	}
+	// 撤销全部会话(含 refresh 令牌),与 DeleteOwnAccount 一致
+	if _, err := tx.Exec(ctx,
+		`UPDATE user_sessions SET revoked_at = now(), updated_by = $2, updated_at = now()
+		 WHERE user_id = $1 AND revoked_at IS NULL AND NOT is_deleted`, id, actor); err != nil {
+		return err
 	}
 	res, err := tx.Exec(ctx,
 		`UPDATE users SET is_deleted = TRUE, deleted_by = $2, deleted_at = now(),
@@ -810,7 +847,7 @@ func (s *Store) ListDeletedUsersPaged(ctx context.Context, page, size int) ([]do
 	return out, total, rows.Err()
 }
 
-// RestoreUser 恢复软删除用户(含其邮件索引/偏好/过滤规则/通讯录/日历/IMAP 状态)。
+// RestoreUser 恢复软删除用户(含其全部私有业务数据,清单与 DeleteUser 对称)。
 // 同名活跃用户已存在时返回 ErrConflict。actor 为操作人。
 func (s *Store) RestoreUser(ctx context.Context, actor, id int64) error {
 	tx, err := s.pool.Begin(ctx)
@@ -820,7 +857,7 @@ func (s *Store) RestoreUser(ctx context.Context, actor, id int64) error {
 	defer tx.Rollback(ctx)
 
 	// 级联恢复各业务表(仅恢复软删行;活跃行保持原状)
-	for _, table := range []string{"mail_messages", "user_prefs", "mail_filters", "contacts", "calendar_events", "imap_state"} {
+	for _, table := range userCascadeTables {
 		if _, err := tx.Exec(ctx,
 			`UPDATE `+table+` SET is_deleted = FALSE, deleted_by = 0, deleted_at = NULL,
 			 updated_by = $2, updated_at = now() WHERE user_id = $1 AND is_deleted`, id, actor); err != nil {
@@ -923,12 +960,27 @@ func (s *Store) UpdateUserLimits(ctx context.Context, actor, id int64, limits ma
 	if len(limits) == 0 {
 		return nil
 	}
+	// 列名白名单(纵深防御:即使调用方传入用户可控键也无法注入)
+	allowed := map[string]bool{
+		"max_mails": true, "cloud_max_file_bytes": true, "max_group_recipients": true,
+		"cloud_retain_days": true, "cloud_quota_bytes": true, "cloud_ttl_days": true,
+		"max_filter_rules": true, "max_aggregate_rules": true, "max_contact_groups": true,
+		"max_mail_list_members": true, "max_mail_templates": true, "max_devices": true,
+		"max_external_accounts": true, "max_notes": true, "mail_recovery_days": true,
+		"trash_retention_days": true,
+	}
 	var sets []string
 	var args []interface{}
 	args = append(args, id, actor) // $1=id, $2=actor
 	for col, val := range limits {
+		if !allowed[col] {
+			continue
+		}
 		args = append(args, val)
 		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	if len(sets) == 0 {
+		return nil
 	}
 	args = append(args, time.Now())
 	sets = append(sets, fmt.Sprintf("updated_by = $2, updated_at = $%d", len(args)))
