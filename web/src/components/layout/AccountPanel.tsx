@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { PenSquare, RefreshCw, FolderPlus, Pencil, Trash2, X, Check, MoreHorizontal, ChevronRight, Globe, Mail as MailIcon, Copy, Settings, Tag as TagIcon, Eye, EyeOff } from "lucide-react";
 import { Badge, Button, ConfirmModal, Input, cn, toast } from "@/components/ui";
 import { folderIcons, type FolderItem } from "@/components/layout/folders";
-import { externalDisplayName, type ExternalAccount, type ExternalMailStat, type LabelGroup, type MailLabel } from "@/api/client";
+import { externalDisplayName, type ExternalAccount, type ExternalAccountInput, type ExternalMailStat, type LabelGroup, type MailLabel } from "@/api/client";
 import { api } from "@/api/client";
 import TagManager from "@/components/TagManager";
 import { useAuthStore } from "@/store/auth";
@@ -441,7 +441,7 @@ export default function AccountPanel({
     }
     setAddBusy(true);
     try {
-      await api.post("/external-accounts", {
+      const payload: ExternalAccountInput = {
         provider,
         host,
         port,
@@ -449,12 +449,17 @@ export default function AccountPanel({
         username: addr,
         password: addPass,
         folder: "inbox",
-      });
-      toast(t("external.added"));
+      };
+      const created = await api.post<ExternalAccount>("/external-accounts", payload);
+      toast(t("addacct.verified_added"));
       setAddOpen(false);
       setAddEmail("");
       setAddPass("");
       onExtChanged?.();
+      void api
+        .post<{ fetched: number }>(`/external-accounts/${created.id}/fetch`, {})
+        .then(() => onExtChanged?.())
+        .catch((e) => toast(e instanceof Error ? e.message : t("external.fetch_failed")));
     } catch (e) {
       toast(e instanceof Error ? e.message : t("settings.save_failed"));
     } finally {
@@ -948,7 +953,7 @@ export default function AccountPanel({
                   </button>
                 </div>
                 <Button className="w-full" onClick={submitAdd} disabled={addBusy}>
-                  {t("addacct.login")}
+                  {addBusy ? t("addacct.verifying") : t("addacct.verify_add")}
                 </Button>
               </div>
               {addDlg.handles}

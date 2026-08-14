@@ -127,6 +127,20 @@ func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
 		return
 	}
+	if err := fetch.VerifyAccount(r.Context(), &fetch.Account{
+		Provider:             req.Provider,
+		Host:                 req.Host,
+		Port:                 req.Port,
+		UseTLS:               req.UseTLS,
+		Username:             req.Username,
+		Password:             req.Password,
+		InsecureSkipVerify:   s.cfg.External.InsecureSkipVerify,
+		AllowPrivateEndpoint: fetch.IsConfiguredHost(req.Host, s.cfg.SMTP.Hostname),
+	}); err != nil {
+		s.logger.Warn("外部邮箱账户验证失败", "provider", req.Provider, "host", req.Host, "error", err)
+		writeErr(w, http.StatusBadGateway, "账户验证失败，请检查邮箱地址、授权密码和服务设置")
+		return
+	}
 	if req.Folder == "" {
 		req.Folder = "inbox"
 	}

@@ -13,19 +13,19 @@ import (
 
 // Announcement 是一条系统公告记录。
 type Announcement struct {
-	ID             int64      `json:"id"`
-	Title          string     `json:"title"`
-	Content        string     `json:"content"`
-	Type           string     `json:"type"`            // notice / announcement / maintenance
-	IsPinned       bool       `json:"is_pinned"`       // 是否置顶
-	Scope          string     `json:"scope"`           // all(全员) / specific(指定用户)
-	TargetUserIDs  []int64    `json:"target_user_ids"` // scope=specific 时的目标用户ID;scope=all 时为空数组
-	TargetUsers    []UserBrief `json:"target_users,omitempty"` // 管理端展示用(scope=specific 时填充对应用户邮箱)
-	PublishAt      *time.Time `json:"publish_at"`     // 生效时间(nil=立即)
-	ExpireAt       *time.Time `json:"expire_at"`      // 过期时间(nil=永不过期)
-	IsEnabled      bool       `json:"is_enabled"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID            int64       `json:"id"`
+	Title         string      `json:"title"`
+	Content       string      `json:"content"`
+	Type          string      `json:"type"`                   // notice / announcement / maintenance
+	IsPinned      bool        `json:"is_pinned"`              // 是否置顶
+	Scope         string      `json:"scope"`                  // all(全员) / specific(指定用户)
+	TargetUserIDs []int64     `json:"target_user_ids"`        // scope=specific 时的目标用户ID;scope=all 时为空数组
+	TargetUsers   []UserBrief `json:"target_users,omitempty"` // 管理端展示用(scope=specific 时填充对应用户邮箱)
+	PublishAt     *time.Time  `json:"publish_at"`             // 生效时间(nil=立即)
+	ExpireAt      *time.Time  `json:"expire_at"`              // 过期时间(nil=永不过期)
+	IsEnabled     bool        `json:"is_enabled"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 // AnnouncementWithRead 含已读状态(客户端查询用,LEFT JOIN announcement_reads)。
@@ -195,9 +195,13 @@ func (s *Store) ListVisibleAnnouncements(ctx context.Context, userID int64) ([]A
 		       a.publish_at, a.expire_at, a.is_enabled, a.created_at, a.updated_at,
 		       (r.id IS NOT NULL) AS is_read
 		FROM announcements a
-		LEFT JOIN announcement_reads r
-		  ON r.announcement_id = a.id AND r.user_id = $1 AND NOT r.is_deleted
+		LEFT JOIN LATERAL (
+			SELECT id, is_deleted FROM announcement_reads
+			WHERE announcement_id = a.id AND user_id = $1
+			ORDER BY id DESC LIMIT 1
+		) r ON TRUE
 		WHERE NOT a.is_deleted AND a.is_enabled
+		  AND COALESCE(r.is_deleted, FALSE) = FALSE
 		  AND (a.publish_at IS NULL OR a.publish_at <= now())
 		  AND (a.expire_at IS NULL OR a.expire_at > now())
 		  AND (a.scope = 'all' OR (a.scope = 'specific' AND $1 = ANY(a.target_user_ids)))
@@ -227,9 +231,62 @@ func (s *Store) ListVisibleAnnouncements(ctx context.Context, userID int64) ([]A
 func (s *Store) MarkAnnouncementRead(ctx context.Context, userID, announcementID int64) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO announcement_reads (announcement_id, user_id, created_by, updated_by)
-		VALUES ($1, $2, $2, $2)
-		ON CONFLICT (announcement_id, user_id) WHERE NOT is_deleted DO NOTHING`,
-		announcementID, userID)
+		SELECT $1, $2, $2, $2
+		WHERE NOT EXISTS (
+			SELECT 1 FROM announcement_reads WHERE announcement_id = $1 AND user_id = $2
+		)
+		ON CONFLICT (announcement_id, user_id) WHERE NOT is_deleted DO NOTHING`, announcementID, userID)
+	return err
+}
+
+func (s *Store) ListAnnouncementsPaged(ctx context.Context, page, size int) ([]Announcement, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM announcements WHERE NOT is_deleted`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+announcementColumns+` FROM announcements WHERE NOT is_deleted
+		ORDER BY is_pinned DESC, created_at DESC LIMIT $1 OFFSET $2`, size, (page-1)*size)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []Announcement{}
+	for rows.Next() {
+		var a Announcement
+		if err := scanAnnouncement(rows, &a); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, a)
+	}
+	s.fillAnnouncementTargets(ctx, out)
+	return out, total, rows.Err()
+}
+
+// DeleteAnnouncementForUser 仅软删除当前用户的公告状态,不影响公告本体及其他用户。
+func (s *Store) DeleteAnnouncementForUser(ctx context.Context, userID, announcementID int64) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE announcement_reads SET is_deleted = TRUE, deleted_by = $1, deleted_at = now(),
+			updated_by = $1, updated_at = now()
+		WHERE announcement_id = $2 AND user_id = $1 AND NOT is_deleted`, userID, announcementID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO announcement_reads
+			(announcement_id, user_id, created_by, updated_by, is_deleted, deleted_by, deleted_at)
+		SELECT $1, $2, $2, $2, TRUE, $2, now()
+		WHERE NOT EXISTS (
+			SELECT 1 FROM announcement_reads WHERE announcement_id = $1 AND user_id = $2
+		)`, announcementID, userID)
 	return err
 }
 

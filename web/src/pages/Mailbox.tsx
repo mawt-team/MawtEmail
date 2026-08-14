@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, BellRing, Settings2, Paperclip, Wand2 } from "lucide-react";
-import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile } from "@/api/client";
+import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile, type UserNotification } from "@/api/client";
 import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, PasswordInput, Button } from "@/components/ui";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
@@ -321,6 +321,13 @@ export default function Mailbox() {
 
   // 会话内通知聚合(顶栏铃铛):新邮件/日历提醒/异常登录
   const [notifications, setNotifications] = useState<{ id: number; kind: string; text: string; ts: number }[]>([]);
+  const loadNotifications = async () => {
+    try {
+      const items = await api.get<UserNotification[]>("/notifications");
+      setNotifications((items ?? []).map((n) => ({ id: n.id, kind: n.kind, text: n.title || n.content, ts: new Date(n.created_at).getTime() })));
+    } catch { /* notification loading is non-critical */ }
+  };
+  useEffect(() => { void loadNotifications(); }, [token]);
   const pushNotif = (kind: string, text: string) =>
     setNotifications((prev) =>
       [{ id: Date.now() + Math.random(), kind, text, ts: Date.now() }, ...prev].slice(0, 20)
@@ -346,6 +353,7 @@ export default function Mailbox() {
         refresh();
         broadcast();
         pushNotif("mail", t("mailbox.new_mail"));
+        void loadNotifications();
         // 桌面通知:偏好启用 + 授权 + 页面在后台时弹出
         try {
           if (
@@ -364,7 +372,7 @@ export default function Mailbox() {
           /* 通知失败不影响功能 */
         }
       },
-      login_alert: () => setLoginAlert(true),
+      login_alert: () => { setLoginAlert(true); void loadNotifications(); },
       // 邮件群 @成员提醒:触发铃铛刷新
       mention: () => {
         setMentionSignal((n) => n + 1);
@@ -1709,7 +1717,7 @@ export default function Mailbox() {
           onModule={setModule}
           onOpenSettings={(c, k) => { setSettingsCat(c as SettingsCat); setSettingsInitialAccount(k); }}
           notifications={notifications}
-          onClearNotifications={() => setNotifications([])}
+          onClearNotifications={() => { void Promise.all(notifications.map((n) => api.del(`/notifications/${n.id}`).catch(() => {}))); setNotifications([]); }}
           mentionSignal={mentionSignal}
           announceSignal={announceSignal}
         />

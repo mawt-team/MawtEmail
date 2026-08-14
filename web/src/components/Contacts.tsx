@@ -112,6 +112,8 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [noteEdit, setNoteEdit] = useState<{ note: string; nickname: string } | null>(null);      // 备注+本群昵称
   const [addMemberOpen, setAddMemberOpen] = useState(false);      // 添加成员弹窗
   const [addMemberAddr, setAddMemberAddr] = useState("");
+  const [inviteMode, setInviteMode] = useState<"email" | "link">("email");
+  const [inviteUrl, setInviteUrl] = useState("");
   // ---- 群聊时间线 ----
   const [chatMails, setChatMails] = useState<MailListMessage[]>([]);
   const [chatText, setChatText] = useState("");
@@ -296,13 +298,18 @@ export default function Contacts({ onCompose, onOpenMail }: {
   async function addMember() {
     if (selListId === null || !addMemberAddr.trim()) return;
     try {
-      await api.post(`/mail-lists/${selListId}/members`, { address: addMemberAddr.trim() });
-      toast(t("contacts.member_added"));
-      setAddMemberOpen(false);
+      const r = await api.post<{ url: string }>(`/mail-lists/${selListId}/invitations`, { email: addMemberAddr.trim() });
+      setInviteUrl(r.url || "");
+      toast(t("contacts.invite_sent"));
       setAddMemberAddr("");
-      const l = mailLists.find((x) => x.id === selListId);
-      if (l) await openListDetail(l);
-      await loadMailLists();
+    } catch (e) { fail(e); }
+  }
+
+  async function createInviteLink() {
+    if (selListId === null) return;
+    try {
+      const r = await api.post<{ url: string }>(`/mail-lists/${selListId}/invitations`, {});
+      setInviteUrl(r.url || "");
     } catch (e) { fail(e); }
   }
 
@@ -1019,6 +1026,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                   {isListOwner ? t("contacts.announcement_empty_owner") : t("contacts.announcement_empty")}
                 </div>
               )}
+              {isListOwner && <label className="mt-2 flex items-center gap-2 text-[11px] text-ink-400"><Switch checked={!!selList.join_approval_required} onChange={async (v) => { try { await api.patch(`/mail-lists/${selList.id}`, { join_approval_required: v }); setMailLists((prev) => prev.map((x) => x.id === selList.id ? { ...x, join_approval_required: v } : x)); } catch (e) { fail(e); } }} />{t("contacts.join_approval")}</label>}
             </div>
 
             {/* 群成员网格(上方区域;显示昵称受「显示群成员昵称」开关控制) */}
@@ -1043,11 +1051,16 @@ export default function Contacts({ onCompose, onOpenMail }: {
                             <X className="size-2.5" />
                           </button>
                         )}
+                        {isListOwner && m.address !== userEmail && m.role !== "owner" && (
+                          <button className="text-[9px] text-accent-400" onClick={() => void api.patch(`/mail-lists/${selList.id}/members/${m.id}/role`, { role: m.role === "admin" ? "member" : "admin" }).then(() => openListDetail(selList))}>
+                            {m.role === "admin" ? t("contacts.admin_role") : t("contacts.member_role")}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                   {/* 添加成员:群主/群员均可(对标微信群聊邀请入群) */}
-                  <button onClick={() => { setAddMemberAddr(""); setAddMemberOpen(true); }}
+                  <button onClick={() => { setAddMemberAddr(""); setInviteUrl(""); setInviteMode("email"); setAddMemberOpen(true); }}
                     className="flex flex-col items-center gap-1 rounded-lg p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
                     <span className="flex size-9 items-center justify-center rounded-full border border-dashed border-ink-600"><Plus className="size-4" /></span>
                     <span className="w-full truncate text-center text-[10px]">{t("contacts.add_member")}</span>
@@ -1322,15 +1335,23 @@ export default function Contacts({ onCompose, onOpenMail }: {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setAddMemberOpen(false)}>
           <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.add_member")}</div>
+            <div className="mb-4 flex gap-2 text-xs">
+              <button className={cn("rounded px-2 py-1", inviteMode === "email" ? "bg-accent-500 text-on-accent" : "bg-ink-800 text-ink-300")} onClick={() => setInviteMode("email")}>{t("contacts.invite_email")}</button>
+              <button className={cn("rounded px-2 py-1", inviteMode === "link" ? "bg-accent-500 text-on-accent" : "bg-ink-800 text-ink-300")} onClick={() => setInviteMode("link")}>{t("contacts.invite_link")}</button>
+            </div>
+            {inviteMode === "link" ? <>
+              <Button size="sm" onClick={() => void createInviteLink()}>{t("contacts.generate_link")}</Button>
+              {inviteUrl && <div className="mt-3 break-all rounded bg-ink-850 p-2 text-xs text-ink-300">{inviteUrl}<button className="ml-2 text-accent-400" onClick={() => void navigator.clipboard?.writeText(inviteUrl)}>{t("common.copy")}</button></div>}
+            </> : <>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.member_addr")}</label>
               <Input value={addMemberAddr} onChange={(e) => setAddMemberAddr(e.target.value)} placeholder={t("contacts.group_addr_ph")}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addMember(); } }} className="text-xs" />
               <div className="mt-1 text-[10px] text-ink-500">{t("contacts.add_member_hint")}</div>
-            </div>
+            </div></>}
             <div className="mt-6 flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setAddMemberOpen(false)}>{t("common.cancel")}</Button>
-              <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>
+              {inviteMode === "email" && <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>}
             </div>
           </div>
         </div>

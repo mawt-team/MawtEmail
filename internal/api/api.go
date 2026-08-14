@@ -324,6 +324,10 @@ func (s *Server) protectedRoutes() http.Handler {
 	// 通知公告(铃铛未读公告列表 / 标记已读)
 	mux.HandleFunc("GET /api/v1/announcements", s.handleListAnnouncements)
 	mux.HandleFunc("POST /api/v1/announcements/{id}/read", s.handleMarkAnnouncementRead)
+	mux.HandleFunc("DELETE /api/v1/announcements/{id}", s.handleDeleteAnnouncementForUser)
+	mux.HandleFunc("GET /api/v1/notifications", s.handleListUserNotifications)
+	mux.HandleFunc("POST /api/v1/notifications/{id}/read", s.handleMarkUserNotificationRead)
+	mux.HandleFunc("DELETE /api/v1/notifications/{id}", s.handleDeleteUserNotification)
 
 	// 自动化:自动回复/转发偏好 + 过滤规则
 	mux.HandleFunc("GET /api/v1/prefs", s.handleGetPrefs)
@@ -363,6 +367,8 @@ func (s *Server) protectedRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail-lists", s.handleListMyMailLists)
 	mux.HandleFunc("POST /api/v1/mail-lists", s.handleCreateMyMailList)
 	mux.HandleFunc("POST /api/v1/mail-lists/join", s.handleJoinMailList)
+	mux.HandleFunc("GET /api/v1/mail-list-invitations/{token}", s.handleGetMailListInvitation)
+	mux.HandleFunc("POST /api/v1/mail-list-invitations/{token}/accept", s.handleAcceptMailListInvitation)
 	mux.HandleFunc("GET /api/v1/mail-lists/mentions", s.handleListMyMentions)
 	mux.HandleFunc("POST /api/v1/mail-lists/mentions/read", s.handleMarkMyMentionsRead)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/requests", s.handleListMailListRequests)
@@ -370,6 +376,8 @@ func (s *Server) protectedRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/members", s.handleListMyMailListMembers)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/messages", s.handleListMyMailListMessages)
 	mux.HandleFunc("POST /api/v1/mail-lists/{id}/members", s.handleAddMyMailListMember)
+	mux.HandleFunc("POST /api/v1/mail-lists/{id}/invitations", s.handleCreateMailListInvitation)
+	mux.HandleFunc("PATCH /api/v1/mail-lists/{id}/members/{memberId}/role", s.handleSetMailListMemberRole)
 	mux.HandleFunc("DELETE /api/v1/mail-lists/{id}/members/{memberId}", s.handleRemoveMyMailListMember)
 	mux.HandleFunc("GET /api/v1/mail-lists/{id}/settings", s.handleGetMyMailListSettings)
 	mux.HandleFunc("PUT /api/v1/mail-lists/{id}/settings", s.handleUpdateMyMailListSettings)

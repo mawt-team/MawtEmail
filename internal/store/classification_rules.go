@@ -56,6 +56,41 @@ func (s *Store) ListClassificationRules(ctx context.Context, category string) ([
 	return out, nil
 }
 
+func (s *Store) ListClassificationRulesPaged(ctx context.Context, category string, page, size int) ([]ClassificationRule, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	where := "WHERE NOT is_deleted"
+	args := []any{}
+	if category != "" {
+		args = append(args, category)
+		where += " AND category = $1"
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM mail_classification_rules `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, size, (page-1)*size)
+	rows, err := s.pool.Query(ctx, `SELECT `+classificationRuleColumns+` FROM mail_classification_rules `+where+
+		` ORDER BY category, sort_order, id LIMIT $`+fmt.Sprintf("%d", len(args)-1)+` OFFSET $`+fmt.Sprintf("%d", len(args)), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ClassificationRule{}
+	for rows.Next() {
+		var r ClassificationRule
+		if err := scanClassificationRule(rows, &r); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
 // GetClassificationRule 返回单条分类规则。
 func (s *Store) GetClassificationRule(ctx context.Context, id int64) (*ClassificationRule, error) {
 	var r ClassificationRule
@@ -149,8 +184,8 @@ func (s *Store) DeleteClassificationRule(ctx context.Context, deletedBy int64, i
 
 // classificationCacheEntry 缓存条目:category → matchField → keywords。
 type classificationCacheEntry struct {
-	data      map[string]map[string][]string
-	loadedAt  time.Time
+	data     map[string]map[string][]string
+	loadedAt time.Time
 }
 
 var (
@@ -235,5 +270,3 @@ func pgErrIsUniqueViolation(err error) bool {
 	s := err.Error()
 	return strings.Contains(s, "23505") || strings.Contains(s, "duplicate key") || strings.Contains(s, "unique constraint")
 }
-
-

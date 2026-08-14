@@ -48,6 +48,35 @@ func (s *Store) ListAgreements(ctx context.Context) ([]ServiceAgreement, error) 
 	return out, rows.Err()
 }
 
+func (s *Store) ListAgreementsPaged(ctx context.Context, page, size int) ([]ServiceAgreement, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM service_agreements WHERE NOT is_deleted`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+agreementColumns+` FROM service_agreements
+		WHERE NOT is_deleted ORDER BY sort_order, id LIMIT $1 OFFSET $2`, size, (page-1)*size)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ServiceAgreement{}
+	for rows.Next() {
+		var a ServiceAgreement
+		if err := scanAgreement(rows, &a); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, a)
+	}
+	return out, total, rows.Err()
+}
+
 // ListEnabledAgreements 返回启用中的协议(名称/顺序),客户端关于页用,不含正文。
 func (s *Store) ListEnabledAgreements(ctx context.Context) ([]ServiceAgreement, error) {
 	rows, err := s.pool.Query(ctx, `

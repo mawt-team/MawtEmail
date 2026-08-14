@@ -200,6 +200,9 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if displayName == "" {
+		displayName = local
+	}
 	d, err := s.store.GetDomainByName(r.Context(), dom)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "该邮箱域名未在本服务器托管,无法注册")

@@ -24,12 +24,14 @@ func validAnnouncementScope(s string) bool {
 
 // handleAdminListAnnouncements 返回全部公告(含禁用/过期,管理端用)。
 func (s *Server) handleAdminListAnnouncements(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListAnnouncements(r.Context())
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	list, total, err := s.store.ListAnnouncementsPaged(r.Context(), page, size)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询公告失败")
 		return
 	}
-	writeList(w, list)
+	writePaged(w, list, total)
 }
 
 // announcementRequest 是创建/更新公告的请求体。
@@ -51,12 +53,12 @@ func (req *announcementRequest) toAnnouncement() *store.Announcement {
 		Title:         strings.TrimSpace(req.Title),
 		Content:       req.Content,
 		Type:          req.Type,
-		IsPinned:       req.IsPinned,
+		IsPinned:      req.IsPinned,
 		Scope:         req.Scope,
-		TargetUserIDs:  req.TargetUserIDs,
-		PublishAt:      req.PublishAt,
-		ExpireAt:       req.ExpireAt,
-		IsEnabled:      true,
+		TargetUserIDs: req.TargetUserIDs,
+		PublishAt:     req.PublishAt,
+		ExpireAt:      req.ExpireAt,
+		IsEnabled:     true,
 	}
 	if !validAnnouncementType(a.Type) {
 		a.Type = "notice"
@@ -189,4 +191,17 @@ func (s *Server) handleMarkAnnouncementRead(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDeleteAnnouncementForUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "无效的公告 ID")
+		return
+	}
+	if err := s.store.DeleteAnnouncementForUser(r.Context(), currentUserID(r), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "删除公告失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

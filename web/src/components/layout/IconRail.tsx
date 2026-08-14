@@ -4,13 +4,14 @@ import {
   Settings, Bell, BellRing, MailOpen, AtSign,
   CalendarClock, ShieldAlert, Eye,
   Info, Megaphone, Wrench, CheckCheck,
-  PanelLeftClose, PanelLeftOpen,
+  PanelLeftClose, PanelLeftOpen, Trash2,
 } from "lucide-react";
 import { cn } from "@/components/ui";
 import { useThemeStore } from "@/store/theme";
 import { useI18n } from "@/i18n";
 import { api } from "@/api/client";
 import { UserMenu } from "./UserMenu";
+import { sanitizeHtml } from "@/lib/sanitize";
 
 export type ModuleKey = "mail" | "contacts" | "calendar" | "tasks" | "cloud" | "tracking";
 
@@ -129,6 +130,11 @@ export default function IconRail({
     setExpandedAnn(expandedAnn === a.id ? null : a.id);
   }
 
+  function deleteAnnouncement(id: number) {
+    api.del(`/announcements/${id}`).catch(() => {});
+    setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+  }
+
   return (
     <aside
       className={cn(
@@ -207,7 +213,7 @@ export default function IconRail({
                 </>
               )}
               {/* 系统公告(仅未读时显示) */}
-              {unreadAnns.length > 0 && (
+              {announcements.length > 0 && (
                 <>
                   <div className="flex items-center justify-between border-b border-ink-700 px-3 py-2">
                     <span className="text-xs font-semibold text-ink-100">{t("topbar.announcements")}</span>
@@ -219,7 +225,7 @@ export default function IconRail({
                     </button>
                   </div>
                   <div className="max-h-56 overflow-y-auto border-b border-ink-700">
-                    {unreadAnns.slice(0, 5).map((a) => (
+                    {announcements.slice(0, 5).map((a) => (
                       <div key={a.id} className="px-3 py-2 hover:bg-ink-850">
                         <button
                           onClick={() => toggleAnnouncement(a)}
@@ -236,11 +242,10 @@ export default function IconRail({
                           </div>
                           {a.is_pinned && <span className="mt-0.5 shrink-0 text-[9px] text-amber-400">{"\u25CF"}</span>}
                         </button>
+                        <button className="ml-auto mt-1 text-ink-500 hover:text-danger" title={t("common.delete")} onClick={() => deleteAnnouncement(a.id)}><Trash2 className="size-3" /></button>
                         {expandedAnn === a.id && (
                           <div className="mt-1.5 space-y-1.5 pl-6 text-[11px] leading-relaxed text-ink-300">
-                            {a.content.split(/\n\s*\n/).filter((p) => p.trim()).map((p, i) => (
-                              <p key={i}>{p.trim()}</p>
-                            ))}
+                            <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(a.content) }} />
                           </div>
                         )}
                       </div>
@@ -265,7 +270,7 @@ export default function IconRail({
                   <div className="px-3 py-6 text-center text-xs text-ink-500">{t("topbar.notifications_empty")}</div>
                 ) : (
                   notifications!.map((n) => (
-                    <div key={n.id} className="flex items-start gap-2.5 px-3 py-2 hover:bg-ink-850">
+                    <button key={n.id} onClick={() => { if (n.id > 0) api.post(`/notifications/${n.id}/read`).catch(() => {}); }} className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-ink-850">
                       <span className="mt-0.5 text-accent-400">
                         {n.kind === "calendar" ? <CalendarClock className="size-3.5" /> : n.kind === "alert" ? <ShieldAlert className="size-3.5" /> : <MailOpen className="size-3.5" />}
                       </span>
@@ -275,7 +280,7 @@ export default function IconRail({
                           {new Date(n.ts).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </div>
-                    </div>
+                    </button>
                   ))
                 )}
               </div>

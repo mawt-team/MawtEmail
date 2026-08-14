@@ -10,7 +10,9 @@ import (
 // handleAdminListClassificationRules 返回邮件分类规则列表;可按 ?category= 过滤。
 func (s *Server) handleAdminListClassificationRules(w http.ResponseWriter, r *http.Request) {
 	category := r.URL.Query().Get("category")
-	rules, err := s.store.ListClassificationRules(r.Context(), category)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	rules, total, err := s.store.ListClassificationRulesPaged(r.Context(), category, page, size)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询分类规则失败")
 		return
@@ -18,10 +20,7 @@ func (s *Server) handleAdminListClassificationRules(w http.ResponseWriter, r *ht
 	if rules == nil {
 		rules = []store.ClassificationRule{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"items": rules,
-		"total": len(rules),
-	})
+	writePaged(w, rules, total)
 }
 
 // handleAdminCreateClassificationRule 新增邮件分类规则。

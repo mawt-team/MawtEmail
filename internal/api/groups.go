@@ -20,12 +20,14 @@ func (s *Server) handleAdminListLists(w http.ResponseWriter, r *http.Request) {
 	if !s.requireDomainAccess(w, r, auth.PermListsRead, domainID) {
 		return
 	}
-	ls, err := s.store.ListMailListsByDomain(r.Context(), domainID)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	ls, total, err := s.store.ListMailListsByDomainPaged(r.Context(), domainID, page, size)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询邮件组失败")
 		return
 	}
-	writeList(w, ls)
+	writePaged(w, ls, total)
 }
 
 // handleAdminCreateList 创建邮件组。

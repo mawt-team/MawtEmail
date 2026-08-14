@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Megaphone, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
-import { Badge, Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Pagination, Select, Switch, Table, TableEmpty, Td, Textarea, Tr, toast } from "@/components/ui";
+import { Badge, Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Pagination, Select, Switch, Table, TableEmpty, Td, RichTextEditor, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 interface UserBrief {
@@ -225,12 +225,9 @@ function AnnouncementModal({
             </FieldRow>
           </div>
           <FieldRow label={t("ann.content")} hint={t("ann.content_hint")}>
-            <Textarea
+            <RichTextEditor
               value={content}
-              onChange={(e) => setContent(e.target.value)}
-              rows={8}
-              placeholder={t("ann.content_ph")}
-              className="font-mono text-xs leading-relaxed"
+              onChange={setContent}
             />
           </FieldRow>
           {scope === "specific" && (
@@ -274,15 +271,15 @@ export default function Announcements() {
   const perms = useAuthStore((s) => s.permissions);
   const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<Announcement[]>([]);
+  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<null | { editing: Announcement | null }>(null);
   const [deleting, setDeleting] = useState<Announcement | null>(null);
-  const visible = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  useEffect(() => setPage((p) => Math.min(p, Math.max(1, Math.ceil(list.length / PAGE_SIZE)))), [list.length]);
+  const visible = list;
 
   const load = useCallback(() => {
-    api.get<Announcement[]>("/admin/announcements").then((a) => setList(a ?? [])).catch(() => {});
-  }, []);
+    api.get<{ items: Announcement[]; total: number }>(`/admin/announcements?page=${page}&size=${PAGE_SIZE}`).then((a) => { setList(a.items ?? []); setTotal(a.total ?? 0); }).catch(() => {});
+  }, [page]);
   useEffect(() => { load(); }, [load]);
 
   async function save(a: Omit<Announcement, "id" | "created_at" | "updated_at">) {
@@ -399,7 +396,7 @@ export default function Announcements() {
         {list.length === 0 && (
           <TableEmpty colSpan={7} title={t("ann.empty")} hint={t("ann.empty_hint")} />
         )}
-        <Pagination page={page} total={list.length} pageSize={PAGE_SIZE} onChange={setPage} />
+         <Pagination page={page} total={total} pageSize={PAGE_SIZE} onChange={setPage} />
       </Card>
 
       {modal && <AnnouncementModal editing={modal.editing} onSave={(a) => void save(a)} onClose={() => setModal(null)} />}

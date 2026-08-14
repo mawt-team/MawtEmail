@@ -257,6 +257,12 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 );
 Textarea.displayName = "Textarea";
 
+export function RichTextEditor({ value, onChange, className }: { value: string; onChange: (value: string) => void; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (ref.current && ref.current.innerHTML !== value) ref.current.innerHTML = value; }, [value]);
+  return <div ref={ref} contentEditable suppressContentEditableWarning onInput={(e) => onChange(e.currentTarget.innerHTML)} className={cn("min-h-32 rounded border border-ink-700 bg-ink-950 p-3 text-sm text-ink-100 outline-none focus:border-accent-500", className)} />;
+}
+
 // ---- Select(与客户端同款) ----
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
   ({ className, ...props }, ref) => (

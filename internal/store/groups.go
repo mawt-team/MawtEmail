@@ -12,15 +12,16 @@ import (
 
 // MailList 是一个邮件组:向 address 投递的邮件分发给全部成员。
 type MailList struct {
-	ID           int64     `json:"id"`
-	DomainID     int64     `json:"domain_id"`
-	Address      string    `json:"address"`
-	OwnerID      int64     `json:"owner_id"`     // 群主(users.id;0=管理员创建)
-	Name         string    `json:"name"`         // 群显示名(缺省取地址 local part)
-	Announcement string    `json:"announcement"` // 群公告(群主维护)
-	MemberCount  int64     `json:"member_count"` // 有效成员数(仅列表查询填充)
-	IsActive     bool      `json:"is_active"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID                   int64     `json:"id"`
+	DomainID             int64     `json:"domain_id"`
+	Address              string    `json:"address"`
+	OwnerID              int64     `json:"owner_id"`     // 群主(users.id;0=管理员创建)
+	Name                 string    `json:"name"`         // 群显示名(缺省取地址 local part)
+	Announcement         string    `json:"announcement"` // 群公告(群主维护)
+	JoinApprovalRequired bool      `json:"join_approval_required"`
+	MemberCount          int64     `json:"member_count"` // 有效成员数(仅列表查询填充)
+	IsActive             bool      `json:"is_active"`
+	CreatedAt            time.Time `json:"created_at"`
 	// 以下为当前用户的本群个性化设置(仅 ListMyMailLists 填充)
 	Note         string `json:"note"`          // 群聊备注(仅自己可见)
 	Nickname     string `json:"nickname"`      // 我在本群的昵称
@@ -37,6 +38,7 @@ type ListMember struct {
 	Address  string `json:"address"`
 	Nickname string `json:"nickname"` // 成员在群内的昵称(未设置时为空,前端回退显示地址)
 	Avatar   string `json:"avatar"`   // 本地成员头像(data URL;外部成员为空)
+	Role     string `json:"role"`     // owner / admin / member
 }
 
 // ListSettings 是当前用户对某个邮件群的个性化设置(对标微信群聊设置)。
@@ -82,9 +84,9 @@ func (s *Store) CreateMailList(ctx context.Context, actor int64, l *MailList) (*
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO mail_lists (domain_id, address, owner_id, name, is_active, created_by, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $6)
-		RETURNING id, domain_id, address, owner_id, name, announcement, is_active, created_at`,
+		RETURNING id, domain_id, address, owner_id, name, announcement, join_approval_required, is_active, created_at`,
 		l.DomainID, strings.ToLower(l.Address), l.OwnerID, l.Name, l.IsActive, actor,
-	).Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+	).Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt)
 	if err != nil {
 		return nil, translateErr(err)
 	}
@@ -109,9 +111,9 @@ func (s *Store) UpdateMailListMeta(ctx context.Context, actor, id int64, name, a
 func (s *Store) GetMailListByAddress(ctx context.Context, addr string) (*MailList, error) {
 	l := &MailList{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		SELECT id, domain_id, address, owner_id, name, announcement, join_approval_required, is_active, created_at
 		FROM mail_lists WHERE address = $1 AND is_active AND NOT is_deleted`, strings.ToLower(addr)).
-		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -125,9 +127,9 @@ func (s *Store) GetMailListByAddress(ctx context.Context, addr string) (*MailLis
 func (s *Store) GetMailListByID(ctx context.Context, id int64) (*MailList, error) {
 	l := &MailList{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		SELECT id, domain_id, address, owner_id, name, announcement, join_approval_required, is_active, created_at
 		FROM mail_lists WHERE id = $1 AND NOT is_deleted`, id).
-		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt)
+		Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -140,7 +142,7 @@ func (s *Store) GetMailListByID(ctx context.Context, id int64) (*MailList, error
 // ListMailListsByDomain 返回指定域下全部邮件组。
 func (s *Store) ListMailListsByDomain(ctx context.Context, domainID int64) ([]MailList, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, domain_id, address, owner_id, name, announcement, is_active, created_at
+		SELECT id, domain_id, address, owner_id, name, announcement, join_approval_required, is_active, created_at
 		FROM mail_lists WHERE domain_id = $1 AND NOT is_deleted ORDER BY address`, domainID)
 	if err != nil {
 		return nil, err
@@ -150,12 +152,42 @@ func (s *Store) ListMailListsByDomain(ctx context.Context, domainID int64) ([]Ma
 	out := []MailList{} // 空结果返回空数组而非 null
 	for rows.Next() {
 		var l MailList
-		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ListMailListsByDomainPaged(ctx context.Context, domainID int64, page, size int) ([]MailList, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM mail_lists WHERE domain_id = $1 AND NOT is_deleted`, domainID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, domain_id, address, owner_id, name, announcement, join_approval_required, is_active, created_at
+		FROM mail_lists WHERE domain_id = $1 AND NOT is_deleted
+		ORDER BY address LIMIT $2 OFFSET $3`, domainID, size, (page-1)*size)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []MailList{}
+	for rows.Next() {
+		var l MailList
+		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, l)
+	}
+	return out, total, rows.Err()
 }
 
 // DeleteMailList 软删除邮件组,并级联软删成员。actor 为操作人。
@@ -252,8 +284,8 @@ func (s *Store) DeleteListMember(ctx context.Context, actor, memberID int64) err
 func (s *Store) GetListMemberByID(ctx context.Context, id int64) (*ListMember, error) {
 	m := &ListMember{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, list_id, address FROM mail_list_members WHERE id = $1 AND NOT is_deleted`, id).
-		Scan(&m.ID, &m.ListID, &m.Address)
+		SELECT id, list_id, address, role FROM mail_list_members WHERE id = $1 AND NOT is_deleted`, id).
+		Scan(&m.ID, &m.ListID, &m.Address, &m.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -263,11 +295,56 @@ func (s *Store) GetListMemberByID(ctx context.Context, id int64) (*ListMember, e
 	return m, nil
 }
 
+func (s *Store) SetListMemberRole(ctx context.Context, actor, memberID int64, role string) error {
+	if role != "owner" && role != "admin" && role != "member" {
+		return ErrConflict
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE mail_list_members SET role = $1, updated_by = $2, updated_at = now()
+		WHERE id = $3 AND role <> 'owner' AND NOT is_deleted`, role, actor, memberID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) SetListJoinApproval(ctx context.Context, actor, listID int64, required bool) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE mail_lists SET join_approval_required = $1, updated_by = $2, updated_at = now()
+		WHERE id = $3 AND NOT is_deleted`, required, actor, listID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) IsListManager(ctx context.Context, listID, userID int64) (bool, error) {
+	var manager bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM mail_lists l
+			WHERE l.id = $1 AND l.owner_id = $2 AND NOT l.is_deleted
+			UNION ALL
+			SELECT 1 FROM mail_list_members m
+			JOIN users u ON u.id = $2 AND NOT u.is_deleted
+			JOIN domains d ON d.id = u.domain_id AND NOT d.is_deleted
+			WHERE m.list_id = $1 AND lower(m.address) = lower(u.local_part || '@' || d.name)
+			  AND m.role IN ('owner', 'admin') AND NOT m.is_deleted
+		)`, listID, userID).Scan(&manager)
+	return manager, err
+}
+
 // ListListMembers 返回邮件组的全部成员,并附上各成员在本群设置的昵称
 // (昵称存于 mail_list_settings.nickname,按 user 维度;外部成员/未设置昵称时为空)。
 func (s *Store) ListListMembers(ctx context.Context, listID int64) ([]ListMember, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT m.id, m.list_id, m.address,
+		SELECT m.id, m.list_id, m.address, m.role,
 		       COALESCE(s.nickname, '') AS nickname,
 		       COALESCE(p.avatar, '') AS avatar
 		FROM mail_list_members m
@@ -285,7 +362,7 @@ func (s *Store) ListListMembers(ctx context.Context, listID int64) ([]ListMember
 	out := []ListMember{} // 空结果返回空数组而非 null
 	for rows.Next() {
 		var m ListMember
-		if err := rows.Scan(&m.ID, &m.ListID, &m.Address, &m.Nickname, &m.Avatar); err != nil {
+		if err := rows.Scan(&m.ID, &m.ListID, &m.Address, &m.Role, &m.Nickname, &m.Avatar); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -313,7 +390,7 @@ func (s *Store) GetUserEmail(ctx context.Context, userID int64) (string, error) 
 // 并附当前用户的个性化设置;hidden(删除群聊)的群不返回。
 func (s *Store) ListMyMailLists(ctx context.Context, userID int64, userEmail string) ([]MailList, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT l.id, l.domain_id, l.address, l.owner_id, l.name, l.announcement, l.is_active, l.created_at,
+		SELECT DISTINCT l.id, l.domain_id, l.address, l.owner_id, l.name, l.announcement, l.join_approval_required, l.is_active, l.created_at,
 		       (SELECT count(*) FROM mail_list_members m WHERE m.list_id = l.id AND NOT m.is_deleted) AS member_count,
 		       COALESCE(s.note, ''), COALESCE(s.nickname, ''), COALESCE(s.mute, FALSE), COALESCE(s.pinned, FALSE),
 		       COALESCE(s.show_nickname, FALSE), COALESCE(s.hidden, FALSE)
@@ -332,7 +409,7 @@ func (s *Store) ListMyMailLists(ctx context.Context, userID int64, userEmail str
 	out := []MailList{} // 空结果返回空数组而非 null
 	for rows.Next() {
 		var l MailList
-		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.IsActive, &l.CreatedAt,
+		if err := rows.Scan(&l.ID, &l.DomainID, &l.Address, &l.OwnerID, &l.Name, &l.Announcement, &l.JoinApprovalRequired, &l.IsActive, &l.CreatedAt,
 			&l.MemberCount, &l.Note, &l.Nickname, &l.Mute, &l.Pinned, &l.ShowNickname, &l.Hidden); err != nil {
 			return nil, err
 		}

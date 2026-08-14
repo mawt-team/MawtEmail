@@ -115,19 +115,19 @@ export default function ClassificationRules() {
   const perms = useAuthStore((s) => s.permissions);
   const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<ClassificationRule[]>([]);
+  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("");
   const [modal, setModal] = useState<null | { editing: ClassificationRule | null }>(null);
   const [deleting, setDeleting] = useState<ClassificationRule | null>(null);
-  const visible = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  useEffect(() => setPage((p) => Math.min(p, Math.max(1, Math.ceil(list.length / PAGE_SIZE)))), [list.length]);
+  const visible = list;
 
   const load = useCallback(() => {
-    const q = filter ? `?category=${encodeURIComponent(filter)}` : "";
-    api.get<{ items: ClassificationRule[] }>(`/admin/classification-rules${q}`)
-      .then((r) => setList(r?.items ?? []))
+    const q = filter ? `&category=${encodeURIComponent(filter)}` : "";
+    api.get<{ items: ClassificationRule[]; total: number }>(`/admin/classification-rules?page=${page}&size=${PAGE_SIZE}${q}`)
+      .then((r) => { setList(r?.items ?? []); setTotal(r?.total ?? 0); })
       .catch(() => {});
-  }, [filter]);
+  }, [filter, page]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -238,7 +238,7 @@ export default function ClassificationRules() {
         {list.length === 0 && (
           <TableEmpty colSpan={5} title={t("classification.empty")} hint={t("classification.empty_hint")} />
         )}
-        <Pagination page={page} total={list.length} pageSize={PAGE_SIZE} onChange={setPage} />
+         <Pagination page={page} total={total} pageSize={PAGE_SIZE} onChange={setPage} />
       </Card>
 
       {modal && <RuleModal editing={modal.editing} onSave={(r) => void save(r)} onClose={() => setModal(null)} />}

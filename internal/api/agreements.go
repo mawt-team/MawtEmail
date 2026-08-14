@@ -13,12 +13,14 @@ import (
 
 // handleAdminListAgreements 返回全部协议(含禁用),按显示顺序排序。
 func (s *Server) handleAdminListAgreements(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListAgreements(r.Context())
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	list, total, err := s.store.ListAgreementsPaged(r.Context(), page, size)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询协议失败")
 		return
 	}
-	writeList(w, list)
+	writePaged(w, list, total)
 }
 
 // handleAdminCreateAgreement 创建协议。

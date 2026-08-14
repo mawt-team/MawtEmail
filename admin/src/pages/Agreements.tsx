@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, FileText, Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
-import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Pagination, Switch, Table, TableEmpty, Td, Textarea, Tr, toast } from "@/components/ui";
+import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Pagination, Switch, Table, TableEmpty, Td, RichTextEditor, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 interface Agreement {
@@ -64,12 +64,9 @@ function AgreementModal({
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("agreements.name_ph")} />
           </FieldRow>
           <FieldRow label={t("agreements.content")} hint={t("agreements.content_hint")}>
-            <Textarea
+            <RichTextEditor
               value={content}
-              onChange={(e) => setContent(e.target.value)}
-              rows={12}
-              placeholder={t("agreements.content_ph")}
-              className="font-mono text-xs leading-relaxed"
+              onChange={setContent}
             />
           </FieldRow>
           <div className="flex items-end justify-between gap-6">
@@ -105,15 +102,15 @@ export default function Agreements() {
   const perms = useAuthStore((s) => s.permissions);
   const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<Agreement[]>([]);
+  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState<null | { editing: Agreement | null }>(null);
   const [deleting, setDeleting] = useState<Agreement | null>(null);
-  const visible = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  useEffect(() => setPage((p) => Math.min(p, Math.max(1, Math.ceil(list.length / PAGE_SIZE)))), [list.length]);
+  const visible = list;
 
   const load = useCallback(() => {
-    api.get<Agreement[]>("/admin/agreements").then((a) => setList(a ?? [])).catch(() => {});
-  }, []);
+    api.get<{ items: Agreement[]; total: number }>(`/admin/agreements?page=${page}&size=${PAGE_SIZE}`).then((a) => { setList(a.items ?? []); setTotal(a.total ?? 0); }).catch(() => {});
+  }, [page]);
   useEffect(() => { load(); }, [load]);
 
   async function save(a: { name: string; content: string; sort_order: number; is_enabled: boolean }) {
@@ -187,7 +184,7 @@ export default function Agreements() {
       <Card className="!p-0">
         <Table head={[t("agreements.name"), t("agreements.sort"), t("agreements.enabled"), t("common.actions")]}>
           {visible.map((a, pageIndex) => {
-            const i = (page - 1) * PAGE_SIZE + pageIndex;
+             const i = pageIndex;
             return (
             <Tr key={a.id}>
               <Td>
@@ -243,7 +240,7 @@ export default function Agreements() {
         {list.length === 0 && (
           <TableEmpty colSpan={4} title={t("agreements.empty")} hint={t("agreements.empty_hint")} />
         )}
-        <Pagination page={page} total={list.length} pageSize={PAGE_SIZE} onChange={setPage} />
+         <Pagination page={page} total={total} pageSize={PAGE_SIZE} onChange={setPage} />
       </Card>
 
       {modal && <AgreementModal editing={modal.editing} onSave={save} onClose={() => setModal(null)} />}

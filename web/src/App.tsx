@@ -4,6 +4,7 @@ import Login from "@/pages/Login";
 import Register from "@/pages/Register";
 import Mailbox from "@/pages/Mailbox";
 import ResetPassword from "@/pages/ResetPassword";
+import GroupInvite from "@/pages/GroupInvite";
 import Redirect from "@/pages/Redirect";
 import { useAuthStore } from "@/store/auth";
 import { refreshSession } from "@/api/client";
@@ -76,6 +77,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/group-invite/:token" element={<RequireAuth><GroupInvite /></RequireAuth>} />
         <Route path="/redirect" element={<Redirect />} />
         <Route
           path="/"

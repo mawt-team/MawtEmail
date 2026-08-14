@@ -229,6 +229,29 @@ func FetchOne(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Ac
 	}
 }
 
+// VerifyAccount connects to an external mailbox and verifies its credentials
+// without listing, downloading, or modifying messages.
+func VerifyAccount(ctx context.Context, acc *Account) error {
+	switch acc.Provider {
+	case "pop3":
+		pc, err := authenticatePOP3(ctx, acc)
+		if err != nil {
+			return err
+		}
+		defer pc.close()
+		_, _ = pc.cmd("QUIT")
+		return nil
+	case "imap":
+		client, err := authenticateIMAP(ctx, acc)
+		if err != nil {
+			return err
+		}
+		return client.Close()
+	default:
+		return fmt.Errorf("不支持的协议: %s", acc.Provider)
+	}
+}
+
 // ---- POP3 最小客户端(自研,零依赖) ----
 
 type pop3Conn struct {
@@ -269,23 +292,39 @@ func (p *pop3Conn) cmd(line string) (string, error) {
 
 func (p *pop3Conn) close() { _ = p.conn.Close() }
 
-func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+func authenticatePOP3(ctx context.Context, acc *Account) (*pop3Conn, error) {
 	pc, err := dialPOP3(ctx, acc)
 	if err != nil {
-		return 0, fmt.Errorf("POP3 连接失败: %w", err)
+		return nil, fmt.Errorf("POP3 连接失败: %w", err)
+	}
+
+	greeting, err := pc.br.ReadString('\n')
+	if err != nil {
+		pc.close()
+		return nil, fmt.Errorf("POP3 欢迎语失败: %w", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(greeting), "+OK") {
+		pc.close()
+		return nil, errors.New("POP3 服务器拒绝连接")
+	}
+	if resp, err := pc.cmd("USER " + acc.Username); err != nil || !strings.HasPrefix(resp, "+OK") {
+		pc.close()
+		return nil, fmt.Errorf("POP3 USER 失败: %s", resp)
+	}
+	if resp, err := pc.cmd("PASS " + acc.Password); err != nil || !strings.HasPrefix(resp, "+OK") {
+		pc.close()
+		return nil, errors.New("POP3 认证失败(密码错误?)")
+	}
+	return pc, nil
+}
+
+func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	pc, err := authenticatePOP3(ctx, acc)
+	if err != nil {
+		return 0, err
 	}
 	defer pc.close()
 
-	// 欢迎语
-	if _, err := pc.br.ReadString('\n'); err != nil {
-		return 0, fmt.Errorf("POP3 欢迎语失败: %w", err)
-	}
-	if resp, err := pc.cmd("USER " + acc.Username); err != nil || !strings.HasPrefix(resp, "+OK") {
-		return 0, fmt.Errorf("POP3 USER 失败: %s", resp)
-	}
-	if resp, err := pc.cmd("PASS " + acc.Password); err != nil || !strings.HasPrefix(resp, "+OK") {
-		return 0, errors.New("POP3 认证失败(密码错误?)")
-	}
 	if resp, err := pc.cmd("STAT"); err != nil || !strings.HasPrefix(resp, "+OK") {
 		return 0, errors.New("POP3 STAT 失败")
 	}
@@ -373,10 +412,10 @@ func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 
 // ---- IMAP(go-imap/v2) ----
 
-func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+func authenticateIMAP(ctx context.Context, acc *Account) (*imapclient.Client, error) {
 	conn, err := dialExternal(ctx, acc.Host, acc.Port, acc.AllowPrivateEndpoint)
 	if err != nil {
-		return 0, fmt.Errorf("IMAP connection failed: %w", err)
+		return nil, fmt.Errorf("IMAP connection failed: %w", err)
 	}
 	tlsConfig := &tls.Config{ServerName: acc.Host, InsecureSkipVerify: acc.InsecureSkipVerify, MinVersion: tls.VersionTLS12}
 	var client *imapclient.Client
@@ -391,13 +430,23 @@ func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 		client, err = imapclient.NewStartTLS(conn, &imapclient.Options{TLSConfig: tlsConfig})
 	}
 	if err != nil {
-		return 0, fmt.Errorf("IMAP 连接失败: %w", err)
+		return nil, fmt.Errorf("IMAP 连接失败: %w", err)
+	}
+
+	if err := client.Login(acc.Username, acc.Password).Wait(); err != nil {
+		client.Close()
+		return nil, errors.New("IMAP 认证失败(密码错误?)")
+	}
+	return client, nil
+}
+
+func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	client, err := authenticateIMAP(ctx, acc)
+	if err != nil {
+		return 0, err
 	}
 	defer client.Close()
 
-	if err := client.Login(acc.Username, acc.Password).Wait(); err != nil {
-		return 0, errors.New("IMAP 认证失败(密码错误?)")
-	}
 	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
 		return 0, fmt.Errorf("IMAP 选择收件箱失败: %w", err)
 	}

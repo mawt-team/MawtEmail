@@ -531,6 +531,7 @@ func (s *Server) auditLogin(r *http.Request, userID *int64, success bool, reason
 	if !success && userID != nil && s.bus != nil {
 		n, err := s.store.CountRecentLoginFailures(r.Context(), *userID, time.Now().Add(-10*time.Minute))
 		if err == nil && n >= 5 {
+			_ = s.store.CreateUserNotification(r.Context(), 0, *userID, "alert", "异常登录", "检测到多次登录失败", "")
 			s.bus.Publish(events.Event{Type: events.TypeLoginAlert, UserID: *userID})
 		}
 	}

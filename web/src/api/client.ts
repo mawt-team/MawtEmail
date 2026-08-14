@@ -191,6 +191,16 @@ export interface ExternalAccount {
   last_error?: string;
 }
 
+export interface ExternalAccountInput {
+  provider: "pop3" | "imap";
+  host: string;
+  port: number;
+  use_tls: boolean;
+  username: string;
+  password: string;
+  folder: string;
+}
+
 // 外部账号展示名:username 本身即邮箱地址,不再拼接 host,避免 `a@b.com@imap.b.com`。
 // 如有用户自定义备注名(note)则优先使用。
 export function externalDisplayName(a: ExternalAccount, note?: string): string {
@@ -420,6 +430,7 @@ export interface MailList {
   owner_id: number; // 群主(users.id;0=管理员创建的系统邮件组)
   name: string; // 群显示名
   announcement: string; // 群公告(群主维护,成员可见)
+  join_approval_required?: boolean;
   member_count?: number; // 有效成员数(列表查询返回)
   is_active: boolean;
   created_at: string;
@@ -439,6 +450,7 @@ export interface MailListMember {
   address: string;
   nickname: string;
   avatar: string;
+  role?: "owner" | "admin" | "member";
 }
 
 // MailListSettings 是当前用户对某邮件群的个性化设置(对标微信群聊设置)。
@@ -451,6 +463,30 @@ export interface MailListSettings {
   pinned: boolean; // 置顶聊天
   show_nickname: boolean; // 显示群成员昵称
   hidden: boolean; // 删除群聊(本地隐藏)
+}
+
+export interface MailListInvitation {
+  id: number;
+  list_id: number;
+  list_address: string;
+  list_name: string;
+  inviter_id: number;
+  invitee_email: string;
+  bypass_approval: boolean;
+  approval_required: boolean;
+  status: string;
+  expires_at: string;
+}
+
+export interface UserNotification {
+  id: number;
+  user_id: number;
+  kind: string;
+  title: string;
+  content: string;
+  action_url: string;
+  read_at: string | null;
+  created_at: string;
 }
 
 // MailListMessagesResponse 是邮件群聊天时间线，items 按时间正序返回。

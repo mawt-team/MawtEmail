@@ -416,6 +416,7 @@ func (r *Router) saveToInbox(ctx context.Context, domain string, u *domain.User,
 			}
 		}
 		if !muted {
+			_ = r.store.CreateUserNotification(ctx, 0, u.ID, "mail", "新邮件", "收到新邮件", "")
 			r.bus.Publish(events.Event{Type: events.TypeNewMail, UserID: u.ID})
 		}
 	}

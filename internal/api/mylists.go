@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/store"
@@ -90,6 +91,14 @@ func (s *Server) handleCreateMyMailList(w http.ResponseWriter, r *http.Request) 
 	// 创建者自动成为首位成员
 	if err := s.store.AddListMember(r.Context(), u.ID, l.ID, userEmail); err != nil {
 		s.logger.Warn("创建邮件群后加入创建者失败", "list", addr, "error", err)
+	}
+	if ms, mErr := s.store.ListListMembers(r.Context(), l.ID); mErr == nil {
+		for _, m := range ms {
+			if strings.EqualFold(m.Address, userEmail) {
+				_ = s.store.SetListMemberRole(r.Context(), u.ID, m.ID, "owner")
+				break
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, l)
 }
@@ -415,8 +424,9 @@ func (s *Server) handleUpdateMyMailList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Name         string `json:"name"`
-		Announcement string `json:"announcement"`
+		Name                 string `json:"name"`
+		Announcement         string `json:"announcement"`
+		JoinApprovalRequired *bool  `json:"join_approval_required"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求体格式错误")
@@ -434,6 +444,12 @@ func (s *Server) handleUpdateMyMailList(w http.ResponseWriter, r *http.Request) 
 		strings.TrimSpace(req.Name), strings.TrimSpace(req.Announcement)); err != nil {
 		writeErr(w, http.StatusInternalServerError, "修改邮件群信息失败")
 		return
+	}
+	if req.JoinApprovalRequired != nil {
+		if err := s.store.SetListJoinApproval(r.Context(), currentUserID(r), id, *req.JoinApprovalRequired); err != nil {
+			writeErr(w, http.StatusInternalServerError, "修改入群审核设置失败")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }
@@ -470,15 +486,19 @@ func (s *Server) handleAddMyMailListMember(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, "无效的成员地址")
 		return
 	}
-	if err := s.store.AddListMember(r.Context(), uid, id, req.Address); err != nil {
-		if errors.Is(err, store.ErrMailListMemberLimit) {
-			writeErr(w, http.StatusConflict, "邮件群成员已达账户设置上限")
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, "添加成员失败")
+	manager, _ := s.store.IsListManager(r.Context(), id, uid)
+	plain, hash, err := invitationToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "生成邀请链接失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"added": true})
+	inv, err := s.store.CreateMailListInvitation(r.Context(), uid, id, strings.ToLower(strings.TrimSpace(req.Address)), hash, manager, time.Now().Add(7*24*time.Hour))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "创建邀请失败")
+		return
+	}
+	url := strings.TrimRight(s.cfg.Server.PublicURL, "/") + "/group-invite/" + plain
+	writeJSON(w, http.StatusOK, map[string]any{"invitation": inv, "url": url, "pending_accept": true})
 }
 
 // handleGetMyMailListSettings 返回当前用户对某邮件群的个性化设置。

@@ -29,6 +29,7 @@ export default function AliasesLists() {
   const [sel, setSel] = useState<number | null>(null);
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [lists, setLists] = useState<MailList[]>([]);
+  const [listTotal, setListTotal] = useState(0);
   const [listPage, setListPage] = useState(1);
   const [members, setMembers] = useState<Record<number, ListMember[]>>({});
   const [memberPages, setMemberPages] = useState<Record<number, number>>({});
@@ -49,9 +50,8 @@ export default function AliasesLists() {
   const DOMAIN_PAGE_SIZE = 20;
   const MEMBER_PAGE_SIZE = 20;
   const [reqReviewNotes, setReqReviewNotes] = useState<Record<number, string>>({});
-  const visibleLists = lists.slice((listPage - 1) * LIST_PAGE_SIZE, listPage * LIST_PAGE_SIZE);
+  const visibleLists = lists;
   const visibleDomains = domains.slice((domainPage - 1) * DOMAIN_PAGE_SIZE, domainPage * DOMAIN_PAGE_SIZE);
-  useEffect(() => setListPage((p) => Math.min(p, Math.max(1, Math.ceil(lists.length / LIST_PAGE_SIZE)))), [lists.length]);
   useEffect(() => setDomainPage((p) => Math.min(p, Math.max(1, Math.ceil(domains.length / DOMAIN_PAGE_SIZE)))), [domains.length]);
 
   async function loadDomains() {
@@ -62,11 +62,12 @@ export default function AliasesLists() {
   async function loadDetail(id: number) {
     const [as, ls] = await Promise.all([
       api.get<{ items: Alias[] | null; total: number }>(`/admin/domains/${id}/aliases?page=${aliasPage}&size=${ALIAS_PAGE_SIZE}`),
-      api.get<MailList[] | null>(`/admin/lists?domain_id=${id}`),
+      api.get<{ items: MailList[] | null; total: number }>(`/admin/lists?domain_id=${id}&page=${listPage}&size=${LIST_PAGE_SIZE}`),
     ]);
     setAliases(as.items ?? []);
     setAliasTotal(as.total ?? 0);
-    setLists(ls ?? []);
+    setLists(ls.items ?? []);
+    setListTotal(ls.total ?? 0);
     setExpanded(null);
     setMembers({});
   }
@@ -81,7 +82,7 @@ export default function AliasesLists() {
   }
   useEffect(() => { loadDomains(); /* eslint-disable-next-line */ }, []);
   // 域切换时已在事件中重置别名分页,单一 effect 统一加载(避免切换瞬间双请求)
-  useEffect(() => { if (sel !== null) loadDetail(sel); /* eslint-disable-next-line */ }, [sel, aliasPage]);
+  useEffect(() => { if (sel !== null) loadDetail(sel); /* eslint-disable-next-line */ }, [sel, aliasPage, listPage]);
 
   const loadAliasReqs = useCallback(async () => {
     try {
@@ -241,7 +242,7 @@ export default function AliasesLists() {
           ))}
         </Table>
         {lists.length === 0 && <TableEmpty colSpan={3} title={t("common.empty")} />}
-        <Pagination page={listPage} total={lists.length} pageSize={LIST_PAGE_SIZE} onChange={setListPage} />
+        <Pagination page={listPage} total={listTotal} pageSize={LIST_PAGE_SIZE} onChange={setListPage} />
         <div className="mt-3 flex gap-2">
           <Input placeholder={t("lists.placeholder")} value={newList} onChange={(e) => setNewList(e.target.value)} className="max-w-56" />
           <Button size="sm" disabled={sel === null} onClick={run(async () => { await api.post("/admin/lists", { domain_id: sel, address: newList }); setNewList(""); if (sel !== null) await loadDetail(sel); })}>
