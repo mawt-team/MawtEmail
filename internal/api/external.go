@@ -1,15 +1,25 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mawtemail/mawtemail/internal/antivirus"
 	"github.com/mawtemail/mawtemail/internal/fetch"
 	"github.com/mawtemail/mawtemail/internal/store"
 )
+
+func (s *Server) externalAntivirusScanner() func(context.Context, []byte) (string, error) {
+	if !s.cfg.Antivirus.Enabled || strings.TrimSpace(s.cfg.Antivirus.ClamdAddr) == "" {
+		return nil
+	}
+	return antivirus.New(s.cfg.Antivirus.ClamdAddr, 60*time.Second).Scan
+}
 
 // externalAccountView 是返回给前端的账号视图(不含密码)。
 type externalAccountView struct {
@@ -98,7 +108,7 @@ func (s *Server) handleCreateExternalAccount(w http.ResponseWriter, r *http.Requ
 			req.Port = 993
 		}
 	}
-	if err := fetch.ValidateEndpoint(r.Context(), req.Host, req.Port); err != nil {
+	if err := fetch.ValidateEndpoint(r.Context(), req.Host, req.Port, s.cfg.SMTP.Hostname); err != nil {
 		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
 		return
 	}
@@ -175,7 +185,7 @@ func (s *Server) handleUpdateExternalAccount(w http.ResponseWriter, r *http.Requ
 	if provider == "" {
 		provider = existing.Provider
 	}
-	if err := fetch.ValidateEndpoint(r.Context(), host, port); err != nil {
+	if err := fetch.ValidateEndpoint(r.Context(), host, port, s.cfg.SMTP.Hostname); err != nil {
 		writeErr(w, http.StatusBadRequest, "外部邮箱服务器地址不安全或不可用")
 		return
 	}
@@ -238,8 +248,11 @@ func (s *Server) handleFetchExternalAccount(w http.ResponseWriter, r *http.Reque
 	acc := &fetch.Account{
 		ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 		UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
-		InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
-		MaxMessageBytes:    s.cfg.External.MaxMessageBytes,
+		InsecureSkipVerify:   s.cfg.External.InsecureSkipVerify,
+		MaxMessageBytes:      s.cfg.External.MaxMessageBytes,
+		AllowPrivateEndpoint: fetch.IsConfiguredHost(a.Host, s.cfg.SMTP.Hostname),
+		Scanner:              s.externalAntivirusScanner(),
+		AntivirusFailClosed:  s.cfg.Antivirus.FailClosed,
 	}
 	added, err := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
 	errMsg := ""
@@ -277,8 +290,11 @@ func (s *Server) handleFetchAllExternalAccounts(w http.ResponseWriter, r *http.R
 		acc := &fetch.Account{
 			ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 			UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
-			InsecureSkipVerify: s.cfg.External.InsecureSkipVerify,
-			MaxMessageBytes:    s.cfg.External.MaxMessageBytes,
+			InsecureSkipVerify:   s.cfg.External.InsecureSkipVerify,
+			MaxMessageBytes:      s.cfg.External.MaxMessageBytes,
+			AllowPrivateEndpoint: fetch.IsConfiguredHost(a.Host, s.cfg.SMTP.Hostname),
+			Scanner:              s.externalAntivirusScanner(),
+			AntivirusFailClosed:  s.cfg.Antivirus.FailClosed,
 		}
 		added, ferr := fetch.FetchOne(r.Context(), s.store, s.storage, acc, s.logger)
 		errMsg := ""

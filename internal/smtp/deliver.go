@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/mawtemail/mawtemail/internal/antispam"
-	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/dmarc"
+	"github.com/mawtemail/mawtemail/internal/domain"
 	"github.com/mawtemail/mawtemail/internal/events"
 	"github.com/mawtemail/mawtemail/internal/mailparse"
 	"github.com/mawtemail/mawtemail/internal/queue"
@@ -51,7 +51,8 @@ type Router struct {
 	logger   *slog.Logger
 	hostname string
 	// scanner 非空时,本地投递前对邮件全文做病毒扫描;命中返回 VirusError。
-	scanner func(ctx context.Context, data []byte) (string, error)
+	scanner             func(ctx context.Context, data []byte) (string, error)
+	antivirusFailClosed bool
 	// rbls 非空时,未认证外部连接的邮件在投递前查 DNSBL,命中即入 Spam 文件夹。
 	rbls []string
 }
@@ -79,8 +80,29 @@ func (r *Router) SaveSentCopy(ctx context.Context, from string, data []byte) {
 
 // SetAntivirus 设置病毒扫描器(非空时本地投递前扫描;clamd 不可达由扫描器返回错误,
 // 调用方决定放行或拒收)。
-func (r *Router) SetAntivirus(scanner func(ctx context.Context, data []byte) (string, error)) {
+func (r *Router) SetAntivirus(scanner func(ctx context.Context, data []byte) (string, error), failClosed bool) {
 	r.scanner = scanner
+	r.antivirusFailClosed = failClosed
+}
+
+// scanMessage 每封邮件只扫描一次。病毒命中永久拒收;扫描器异常按配置放行或临时失败。
+func (r *Router) scanMessage(ctx context.Context, data []byte) error {
+	if r.scanner == nil {
+		return nil
+	}
+	virus, err := r.scanner(ctx, data)
+	if virus != "" {
+		return &VirusError{Virus: virus}
+	}
+	if err != nil {
+		if r.logger != nil {
+			r.logger.Warn("病毒扫描失败", "error", err, "fail_closed", r.antivirusFailClosed)
+		}
+		if r.antivirusFailClosed {
+			return fmt.Errorf("病毒扫描服务不可用: %w", err)
+		}
+	}
+	return nil
 }
 
 // SetDNSBL 设置 DNS 黑名单列表(非空时,来自外部 IP 的未认证邮件投递前查黑名单)。
@@ -92,6 +114,9 @@ func (r *Router) SetDNSBL(rbls []string) {
 // 收件人非本地域返回 ErrNotLocal,由队列回退外部 MX 投递;
 // 本地投递不保存 Sent 副本(发信时已留底)。
 func (r *Router) DeliverLocalOnly(ctx context.Context, from, rcpt string, data []byte) error {
+	if err := r.scanMessage(ctx, data); err != nil {
+		return err
+	}
 	_, domainName, err := splitAddress(rcpt)
 	if err != nil {
 		return err
@@ -99,11 +124,14 @@ func (r *Router) DeliverLocalOnly(ctx context.Context, from, rcpt string, data [
 	if _, err := r.store.GetDomainByName(ctx, domainName); err != nil {
 		return ErrNotLocal
 	}
-	return r.deliverOne(ctx, from, rcpt, data, nil, false)
+	return r.deliverOne(ctx, from, rcpt, data, false, false, r.isRuleSpam(ctx, data))
 }
 
 // Deliver 处理一封收到的邮件:逐个收件人投递,成功后为本地发件人保存副本。
 func (r *Router) Deliver(ctx context.Context, msg *Message) error {
+	if err := r.scanMessage(ctx, msg.Data); err != nil {
+		return err
+	}
 	// DMARC 聚合报告邮件(rua):解析入库,不投递到收件箱
 	if isDMARCReport(msg.Data) {
 		if err := r.saveDMARCReport(ctx, msg.Data); err != nil {
@@ -111,8 +139,10 @@ func (r *Router) Deliver(ctx context.Context, msg *Message) error {
 		}
 		return nil
 	}
+	dnsblSpam := r.isDNSBLSpam(ctx, msg.ClientIP)
+	ruleSpam := r.isRuleSpam(ctx, msg.Data)
 	for _, rcpt := range msg.Rcpts {
-		if err := r.deliverOne(ctx, msg.From, rcpt, msg.Data, msg.ClientIP, msg.Quarantine); err != nil {
+		if err := r.deliverOne(ctx, msg.From, rcpt, msg.Data, msg.Quarantine, dnsblSpam, ruleSpam); err != nil {
 			return err
 		}
 	}
@@ -171,13 +201,13 @@ func (r *Router) saveDMARCReport(ctx context.Context, data []byte) error {
 }
 
 // deliverOne 投递到单个收件人。quarantine 表示 DMARC quarantine 策略命中(入 Spam)。
-func (r *Router) deliverOne(ctx context.Context, from, rcpt string, data []byte, clientIP net.IP, quarantine bool) error {
-	return r.deliverOneSeen(ctx, from, rcpt, data, clientIP, quarantine, map[string]bool{})
+func (r *Router) deliverOne(ctx context.Context, from, rcpt string, data []byte, quarantine, dnsblSpam, ruleSpam bool) error {
+	return r.deliverOneSeen(ctx, from, rcpt, data, quarantine, dnsblSpam, ruleSpam, map[string]bool{})
 }
 
 // deliverOneSeen 投递到单个收件人,seen 记录已展开的地址防循环
 // (别名/邮件组递归时共享同一集合)。
-func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []byte, clientIP net.IP, quarantine bool, seen map[string]bool) error {
+func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []byte, quarantine, dnsblSpam, ruleSpam bool, seen map[string]bool) error {
 	key := strings.ToLower(rcpt)
 	if seen[key] {
 		return nil // 已在投递链中出现过(别名/邮件组环),跳过
@@ -195,28 +225,13 @@ func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []b
 
 	// 本地域:投递到用户邮箱、按别名转发或分发到邮件组
 	if d, err := r.store.GetDomainByName(ctx, domainName); err == nil {
-		// 病毒扫描:命中即拒收(仅对进入本地邮箱的邮件扫描,外域转发不扫描)
-		if r.scanner != nil {
-			if virus, sErr := r.scanner(ctx, data); sErr != nil {
-				r.logger.Warn("病毒扫描失败", "rcpt", rcpt, "error", sErr)
-				if virus != "" {
-					return &VirusError{Virus: virus}
-				}
-			}
-		}
 		if u, _, err := r.store.GetUserByEmail(ctx, rcpt); err == nil {
 			folder := "inbox"
-			// 用户白名单命中→跳过反垃圾与黑名单判定,直接进收件箱
-			if !r.isWhitelisted(ctx, u.ID, from) {
-				if quarantine {
-					// DMARC quarantine 处置(内部字段,不信任可伪造的邮件头)
-					folder = "spam"
-				} else if r.isDNSBLSpam(ctx, clientIP) {
-					folder = "spam"
-				} else if r.isBlacklisted(ctx, u.ID, from) {
-					// 用户黑名单(地址/@域名)命中→垃圾邮件文件夹
-					folder = "spam"
-				}
+			// DMARC/DNSBL 属于连接与认证结果,不能被可伪造地址的用户白名单覆盖。
+			if quarantine || dnsblSpam {
+				folder = "spam"
+			} else if !r.isWhitelisted(ctx, u.ID, from) && (ruleSpam || r.isBlacklisted(ctx, u.ID, from)) {
+				folder = "spam"
 			}
 			rel, err := r.saveToInbox(ctx, d.Name, u, folder, data)
 			if err != nil {
@@ -227,11 +242,11 @@ func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []b
 		}
 		// 别名:转发到目标地址(可能是本地或外域)
 		if a, err := r.store.GetAliasByAddress(ctx, rcpt); err == nil {
-			return r.deliverOneSeen(ctx, from, a.TargetAddress, data, clientIP, quarantine, seen)
+			return r.deliverOneSeen(ctx, from, a.TargetAddress, data, quarantine, dnsblSpam, ruleSpam, seen)
 		}
 		// 通配别名(catch-all):域内不存在的地址收下
 		if a, err := r.store.GetCatchAllAlias(ctx, domainName); err == nil {
-			return r.deliverOneSeen(ctx, from, a.TargetAddress, data, clientIP, quarantine, seen)
+			return r.deliverOneSeen(ctx, from, a.TargetAddress, data, quarantine, dnsblSpam, ruleSpam, seen)
 		}
 		// 邮件组:逐个成员投递(成员可为用户/别名/其他邮件组)
 		if l, err := r.store.GetMailListByAddress(ctx, rcpt); err == nil {
@@ -240,7 +255,7 @@ func (r *Router) deliverOneSeen(ctx context.Context, from, rcpt string, data []b
 				return fmt.Errorf("邮件组 %s 没有成员", rcpt)
 			}
 			for _, m := range members {
-				if err := r.deliverOneSeen(ctx, from, m.Address, data, clientIP, quarantine, seen); err != nil {
+				if err := r.deliverOneSeen(ctx, from, m.Address, data, quarantine, dnsblSpam, ruleSpam, seen); err != nil {
 					r.logger.Warn("邮件组成员投递失败", "list", rcpt, "member", m.Address, "error", err)
 				}
 			}
@@ -294,6 +309,49 @@ func (r *Router) isDNSBLSpam(ctx context.Context, clientIP net.IP) bool {
 		r.logger.Info("DNSBL 命中,邮件转 Spam 文件夹", "ip", clientIP.String(), "rbl", rbl)
 	}
 	return hit
+}
+
+// isRuleSpam 使用管理端启用的 spam 分类规则匹配邮件头、发件人、主题或正文。
+func (r *Router) isRuleSpam(ctx context.Context, data []byte) bool {
+	fields := r.store.LoadClassificationKeywords(ctx, "spam")
+	return matchesSpamFields(fields, data)
+}
+
+func matchesSpamFields(fields map[string][]string, data []byte) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	meta, _ := mailparse.Parse(data)
+	header := data
+	if i := bytes.Index(header, []byte("\r\n\r\n")); i >= 0 {
+		header = header[:i]
+	} else if i := bytes.Index(header, []byte("\n\n")); i >= 0 {
+		header = header[:i]
+	}
+	values := map[string]string{"header": string(header)}
+	if meta != nil {
+		values["from_address"] = meta.FromAddress
+		values["subject"] = meta.Subject
+		values["body"] = meta.BodyText + "\n" + meta.HTMLBody
+	}
+	for field, keywords := range fields {
+		value := strings.ToLower(values[field])
+		if value == "" {
+			continue
+		}
+		for _, keyword := range keywords {
+			keyword = strings.ToLower(strings.TrimSpace(keyword))
+			if keyword != "" && strings.Contains(value, keyword) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MatchSpamRules 供外部代收链路复用管理端 spam 分类规则。
+func (r *Router) MatchSpamRules(ctx context.Context, data []byte) bool {
+	return r.isRuleSpam(ctx, data)
 }
 
 // saveToInbox 投递到本地收件箱(或 Spam 文件夹)并写入索引,受容量配额约束。
@@ -610,25 +668,25 @@ func (r *Router) indexMail(ctx context.Context, domainName, local, folder, rel s
 		meta = &mailparse.Meta{Subject: "(无法解析的邮件)", Date: time.Now()}
 	}
 	if err := r.store.IndexMail(ctx, 0, &domain.MailIndex{
-		UserID:      u.ID,
-		Folder:      folder,
-		MaildirRel:  rel,
-		MessageID:   mailparse.MessageIDOrDefault(meta.MessageID, r.hostname),
-		InReplyTo:   meta.InReplyTo,
-		References:  meta.References,
-		Subject:     meta.Subject,
-		FromAddress: meta.FromAddress,
-		FromName:    meta.FromName,
-		ToAddresses: meta.ToAddresses,
-		CcAddresses: meta.CcAddresses,
-		Date:        meta.Date,
-		SizeBytes:   int64(len(data)),
-		BodyText:    meta.BodyText,
-		HTMLBody:    meta.HTMLBody,
-		HasAttachment: mailparse.HasAttachment(data),
-		AttachmentNames: mailparse.AttachmentNames(data),
+		UserID:           u.ID,
+		Folder:           folder,
+		MaildirRel:       rel,
+		MessageID:        mailparse.MessageIDOrDefault(meta.MessageID, r.hostname),
+		InReplyTo:        meta.InReplyTo,
+		References:       meta.References,
+		Subject:          meta.Subject,
+		FromAddress:      meta.FromAddress,
+		FromName:         meta.FromName,
+		ToAddresses:      meta.ToAddresses,
+		CcAddresses:      meta.CcAddresses,
+		Date:             meta.Date,
+		SizeBytes:        int64(len(data)),
+		BodyText:         meta.BodyText,
+		HTMLBody:         meta.HTMLBody,
+		HasAttachment:    mailparse.HasAttachment(data),
+		AttachmentNames:  mailparse.AttachmentNames(data),
 		ReceiptRequested: meta.ReceiptRequested,
-		Priority: meta.Priority,
+		Priority:         meta.Priority,
 	}); err != nil {
 		return err
 	}

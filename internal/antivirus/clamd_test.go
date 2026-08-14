@@ -81,6 +81,28 @@ func TestScanUnreachable(t *testing.T) {
 	}
 }
 
+func TestPingUsesClamdProtocol(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		cmd := make([]byte, 6)
+		if _, err := io.ReadFull(conn, cmd); err == nil && string(cmd) == "zPING\x00" {
+			_, _ = conn.Write([]byte("PONG\x00"))
+		}
+	}()
+	if err := New(ln.Addr().String(), time.Second).Ping(); err != nil {
+		t.Fatalf("PING should receive PONG: %v", err)
+	}
+}
+
 func errorsIsVirus(err error) bool {
 	return err == ErrVirusFound
 }

@@ -25,10 +25,13 @@ interface AliasRequest {
 export default function AliasesLists() {
   const { t } = useI18n();
   const [domains, setDomains] = useState<Domain[]>([]);
+  const [domainPage, setDomainPage] = useState(1);
   const [sel, setSel] = useState<number | null>(null);
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [lists, setLists] = useState<MailList[]>([]);
+  const [listPage, setListPage] = useState(1);
   const [members, setMembers] = useState<Record<number, ListMember[]>>({});
+  const [memberPages, setMemberPages] = useState<Record<number, number>>({});
   const [expanded, setExpanded] = useState<number | null>(null);
   const [newAlias, setNewAlias] = useState({ local: "", target: "" });
   const [newList, setNewList] = useState("");
@@ -42,7 +45,14 @@ export default function AliasesLists() {
   const [reqTotal, setReqTotal] = useState(0);
   const ALIAS_PAGE_SIZE = 20;
   const REQ_PAGE_SIZE = 20;
+  const LIST_PAGE_SIZE = 20;
+  const DOMAIN_PAGE_SIZE = 20;
+  const MEMBER_PAGE_SIZE = 20;
   const [reqReviewNotes, setReqReviewNotes] = useState<Record<number, string>>({});
+  const visibleLists = lists.slice((listPage - 1) * LIST_PAGE_SIZE, listPage * LIST_PAGE_SIZE);
+  const visibleDomains = domains.slice((domainPage - 1) * DOMAIN_PAGE_SIZE, domainPage * DOMAIN_PAGE_SIZE);
+  useEffect(() => setListPage((p) => Math.min(p, Math.max(1, Math.ceil(lists.length / LIST_PAGE_SIZE)))), [lists.length]);
+  useEffect(() => setDomainPage((p) => Math.min(p, Math.max(1, Math.ceil(domains.length / DOMAIN_PAGE_SIZE)))), [domains.length]);
 
   async function loadDomains() {
     const ds = await api.get<Domain[]>("/admin/domains");
@@ -64,6 +74,10 @@ export default function AliasesLists() {
     setMembers((prev) => ({ ...prev, [listId]: prev[listId] ?? [] }));
     const ms = await api.get<ListMember[]>(`/admin/lists/${listId}/members`);
     setMembers((prev) => ({ ...prev, [listId]: ms }));
+    setMemberPages((prev) => ({
+      ...prev,
+      [listId]: Math.min(prev[listId] ?? 1, Math.max(1, Math.ceil(ms.length / MEMBER_PAGE_SIZE))),
+    }));
   }
   useEffect(() => { loadDomains(); /* eslint-disable-next-line */ }, []);
   // 域切换时已在事件中重置别名分页,单一 effect 统一加载(避免切换瞬间双请求)
@@ -98,10 +112,10 @@ export default function AliasesLists() {
     <div className="space-y-6">
       <PageHeader title={t("aliases.title")} />
       <div className="flex flex-wrap gap-2">
-        {domains.map((d) => (
+        {visibleDomains.map((d) => (
           <button
             key={d.id}
-            onClick={() => { setSel(d.id); setAliasPage(1); }}
+            onClick={() => { setSel(d.id); setAliasPage(1); setListPage(1); }}
             className={cn(
               "rounded-lg border px-3 py-1.5 text-xs cursor-pointer transition-colors",
               sel === d.id
@@ -113,6 +127,16 @@ export default function AliasesLists() {
           </button>
         ))}
       </div>
+      <Pagination
+        page={domainPage}
+        total={domains.length}
+        pageSize={DOMAIN_PAGE_SIZE}
+        onChange={(page) => {
+          setDomainPage(page);
+          const next = domains[(page - 1) * DOMAIN_PAGE_SIZE];
+          if (next) { setSel(next.id); setAliasPage(1); setListPage(1); }
+        }}
+      />
 
       <Card>
         <div className="mb-3 flex items-center justify-between">
@@ -158,7 +182,7 @@ export default function AliasesLists() {
       <Card>
         <div className="mb-3 text-sm font-semibold text-ink-100">{t("lists.title")}</div>
         <Table head={[t("lists.address"), t("lists.members"), ""]}>
-          {lists.map((l) => (
+          {visibleLists.map((l) => (
             <Fragment key={l.id}>
               <Tr>
                 <Td>{l.address}</Td>
@@ -168,6 +192,7 @@ export default function AliasesLists() {
                     onClick={run(async () => {
                       if (expanded === l.id) { setExpanded(null); return; }
                       setExpanded(l.id);
+                      setMemberPages((prev) => ({ ...prev, [l.id]: 1 }));
                       await loadMembers(l.id);
                     })}
                   >
@@ -185,7 +210,7 @@ export default function AliasesLists() {
                 <Tr className="bg-ink-850">
                   <Td className="px-3 py-2" >
                     <div className="flex flex-wrap gap-1.5">
-                      {(members[l.id] ?? []).map((m) => (
+                      {(members[l.id] ?? []).slice(((memberPages[l.id] ?? 1) - 1) * MEMBER_PAGE_SIZE, (memberPages[l.id] ?? 1) * MEMBER_PAGE_SIZE).map((m) => (
                         <span key={m.id} className="inline-flex items-center gap-1 rounded-full border border-ink-700 px-2 py-0.5 text-[11px] text-ink-200">
                           {m.address}
                           <button className="text-ink-400 hover:text-danger cursor-pointer"
@@ -201,6 +226,12 @@ export default function AliasesLists() {
                         </Button>
                       </span>
                     </div>
+                    <Pagination
+                      page={memberPages[l.id] ?? 1}
+                      total={(members[l.id] ?? []).length}
+                      pageSize={MEMBER_PAGE_SIZE}
+                      onChange={(page) => setMemberPages((prev) => ({ ...prev, [l.id]: page }))}
+                    />
                   </Td>
                   <Td />
                   <Td />
@@ -210,6 +241,7 @@ export default function AliasesLists() {
           ))}
         </Table>
         {lists.length === 0 && <TableEmpty colSpan={3} title={t("common.empty")} />}
+        <Pagination page={listPage} total={lists.length} pageSize={LIST_PAGE_SIZE} onChange={setListPage} />
         <div className="mt-3 flex gap-2">
           <Input placeholder={t("lists.placeholder")} value={newList} onChange={(e) => setNewList(e.target.value)} className="max-w-56" />
           <Button size="sm" disabled={sel === null} onClick={run(async () => { await api.post("/admin/lists", { domain_id: sel, address: newList }); setNewList(""); if (sel !== null) await loadDetail(sel); })}>

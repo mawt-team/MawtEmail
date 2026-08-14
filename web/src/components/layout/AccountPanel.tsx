@@ -64,7 +64,7 @@ function deriveProvider(email: string): { provider: "imap" | "pop3"; host: strin
   if (preset) return { provider: preset.provider, host: preset.host, port: preset.port };
   const domain = email.split("@")[1]?.toLowerCase();
   if (!domain) return { provider: "imap", host: "", port: 993 };
-  return { provider: "imap", host: `imap.${domain}`, port: 993 };
+  return { provider: "imap", host: `mail.${domain}`, port: 993 };
 }
 
 // 容量格式化
@@ -427,7 +427,7 @@ export default function AccountPanel({
     setDialog(null);
   }
 
-  // 添加邮箱弹层提交:根据邮箱域名自动识别服务商/协议/端口,未识别则按 imap.<domain>:993 回退
+  // 添加邮箱弹层提交:根据邮箱域名自动识别服务商/协议/端口,未识别则按 mail.<domain>:993 回退
   async function submitAdd() {
     const addr = addEmail.trim();
     if (!addr.includes("@") || !addPass) {

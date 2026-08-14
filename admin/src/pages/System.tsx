@@ -10,6 +10,8 @@ interface SystemStatus {
   listeners: Record<string, string>;
   database: string;
   clamd: string;
+  antivirus: { enabled: boolean; fail_closed: boolean };
+  antispam: { enabled: boolean; greylist: boolean; greylist_ttl: number; dnsbl_count: number };
   metrics: Record<string, number>;
   outbox: Record<string, number>;
 }
@@ -94,7 +96,7 @@ export default function System() {
       />
       <Card>
         {st ? (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
             <div className="rounded-lg border border-ink-700 bg-ink-950 p-3">
               <div className="flex items-center gap-1.5 text-xs text-ink-400"><Server className="size-3.5" /> {t("system.version")}</div>
               <div className="mt-1 text-lg font-semibold text-ink-100">{st.version}</div>
@@ -110,6 +112,12 @@ export default function System() {
             <div className="rounded-lg border border-ink-700 bg-ink-950 p-3">
               <div className="flex items-center gap-1.5 text-xs text-ink-400"><ShieldCheck className="size-3.5" /> {t("system.clamd")}</div>
               <div className={cn("mt-1 text-lg font-semibold", health(st.clamd).cls)}>{health(st.clamd).text}</div>
+              <div className="mt-1 text-[10px] text-ink-500">{st.antivirus.fail_closed ? t("system.fail_closed") : t("system.fail_open")}</div>
+            </div>
+            <div className="rounded-lg border border-ink-700 bg-ink-950 p-3">
+              <div className="flex items-center gap-1.5 text-xs text-ink-400"><ShieldCheck className="size-3.5" /> {t("system.antispam")}</div>
+              <div className={cn("mt-1 text-lg font-semibold", st.antispam.enabled || st.antispam.greylist ? "text-ink-100" : "text-ink-500")}>{st.antispam.enabled || st.antispam.greylist ? t("system.ok") : t("system.disabled")}</div>
+              <div className="mt-1 text-[10px] text-ink-500">{t("system.antispam_detail").replace("{dnsbl}", String(st.antispam.dnsbl_count)).replace("{greylist}", st.antispam.greylist ? t("system.yes") : t("system.no"))}</div>
             </div>
           </div>
         ) : (

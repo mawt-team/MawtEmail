@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
-import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Select, Switch, Table, TableEmpty, Td, Tr, toast } from "@/components/ui";
+import { Button, Card, ConfirmModal, FieldRow, Input, PageHeader, Pagination, Select, Switch, Table, TableEmpty, Td, Tr, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
 
 interface ClassificationRule {
@@ -15,6 +15,7 @@ interface ClassificationRule {
   created_at?: string;
   updated_at?: string;
 }
+const PAGE_SIZE = 20;
 
 const CATEGORIES = ["subscription", "ads", "spam"] as const;
 // 与后端白名单一致:发件人/主题/正文/邮件头部
@@ -114,9 +115,12 @@ export default function ClassificationRules() {
   const perms = useAuthStore((s) => s.permissions);
   const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [list, setList] = useState<ClassificationRule[]>([]);
+  const [page, setPage] = useState(1);
   const [filter, setFilter] = useState("");
   const [modal, setModal] = useState<null | { editing: ClassificationRule | null }>(null);
   const [deleting, setDeleting] = useState<ClassificationRule | null>(null);
+  const visible = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  useEffect(() => setPage((p) => Math.min(p, Math.max(1, Math.ceil(list.length / PAGE_SIZE)))), [list.length]);
 
   const load = useCallback(() => {
     const q = filter ? `?category=${encodeURIComponent(filter)}` : "";
@@ -180,7 +184,7 @@ export default function ClassificationRules() {
       />
 
       <div className="flex items-center gap-3">
-        <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="w-48">
+        <Select value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }} className="w-48">
           <option value="">{t("classification.all")}</option>
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>{t(`classification.cat_${c}`)}</option>
@@ -196,7 +200,7 @@ export default function ClassificationRules() {
           t("classification.enabled"),
           t("common.actions"),
         ]}>
-          {list.map((r) => (
+          {visible.map((r) => (
             <Tr key={r.id}>
               <Td>
                 <span className="rounded bg-ink-850 px-1.5 py-0.5 text-xs text-ink-200">
@@ -234,6 +238,7 @@ export default function ClassificationRules() {
         {list.length === 0 && (
           <TableEmpty colSpan={5} title={t("classification.empty")} hint={t("classification.empty_hint")} />
         )}
+        <Pagination page={page} total={list.length} pageSize={PAGE_SIZE} onChange={setPage} />
       </Card>
 
       {modal && <RuleModal editing={modal.editing} onSave={(r) => void save(r)} onClose={() => setModal(null)} />}

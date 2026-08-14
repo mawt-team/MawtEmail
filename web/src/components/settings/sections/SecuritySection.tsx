@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck, History, AlertTriangle, KeyRound, MonitorSmartphone, Monitor, Smartphone, Tablet, LogOut, Globe, Lock, Trash2, Shield } from "lucide-react";
+import { ShieldCheck, KeyRound, Globe, Lock, Trash2, Shield } from "lucide-react";
 import { api } from "@/api/client";
 import type { MailLockRule } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
@@ -19,10 +19,9 @@ interface Prefs {
   notify_sound: boolean;
 }
 
-// ---- 安全:2FA + 桌面通知 + 登录记录 ----
+// ---- 安全:2FA + 桌面通知 + 安全策略 ----
 export default function SecurityPage() {
-  const { t, lang } = useI18n();
-  const locale = lang === "zh" ? "zh-CN" : "en-US";
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [secret, setSecret] = useState("");
@@ -30,7 +29,6 @@ export default function SecurityPage() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [audit, setAudit] = useState<{ id: number; ip: string; user_agent: string; success: boolean; failure_reason: string; created_at: string }[]>([]);
   // 通知偏好(服务端持久化,多端同步)
   const [notifyOn, setNotifyOn] = useState(false);
   const [notifySound, setNotifySound] = useState(false);
@@ -42,12 +40,6 @@ export default function SecurityPage() {
   // 2FA 恢复码(存哈希,明文仅展示一次)
   const [recoveryLeft, setRecoveryLeft] = useState(0);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  // 已登录设备(会话管理/远程登出)
-  const [sessions, setSessions] = useState<{
-    id: number; ip: string; user_agent: string; device_name: string;
-    client_type: string; client_name: string; os_name: string; location: string;
-    created_at: string; last_seen_at: string; is_current?: boolean;
-  }[]>([]);
   // 邮件安全开关(读信详情/自动加载,偏好持久化)
   const [secPrefs, setSecPrefs] = useState({
     read_show_sender_detail: true,
@@ -104,17 +96,6 @@ export default function SecurityPage() {
     }
   }
 
-  // 撤销远程设备会话
-  async function revokeSession(id: number) {
-    try {
-      await api.del(`/sessions/${id}`);
-      setSessions((prev) => prev.filter((s) => s.id !== id));
-      toast(t("security.session_revoked"));
-    } catch (e) {
-      toast(e instanceof Error ? e.message : t("settings.save_failed"));
-    }
-  }
-
   async function changePassword() {
     setPassErr("");
     setPassBusy(true);
@@ -159,14 +140,11 @@ export default function SecurityPage() {
       setEnabled(r.enabled);
       setRecoveryLeft((r as { recovery_remaining?: number }).recovery_remaining ?? 0);
     }).catch(() => setEnabled(false));
-    api.get<{ items: typeof audit }>("/audit?size=10").then((r) => setAudit(r.items)).catch(() => {});
     // 通知偏好从服务端读取
     api.get<Prefs>("/prefs").then((p) => {
       setNotifyOn(p.notify_enabled);
       setNotifySound(p.notify_sound);
     }).catch(() => {});
-    // 已登录设备列表
-    api.get<{ items: typeof sessions }>("/sessions").then((r) => setSessions(r.items ?? [])).catch(() => {});
     // 邮件安全开关(反转存储:hide_sender_detail / no_auto_load_attach)+ 安全管家字段
     api
       .get<{ hide_sender_detail?: boolean; read_show_forward_detail?: boolean; no_auto_load_attach?: boolean; load_remote_images?: boolean; login_geo_fence?: string; mfa_policy?: string; mfa_trust_days?: number }>("/prefs")
@@ -465,80 +443,6 @@ export default function SecurityPage() {
             </div>
             <Button size="sm" className="mt-2" onClick={() => setRecoveryCodes(null)}>{t("common.close")}</Button>
           </div>
-        )}
-      </Card>
-
-      {/* 已登录设备(会话管理,参考 Gmail 安全中心) */}
-      <Card>
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-100">
-          <MonitorSmartphone className="size-4" /> {t("security.sessions")}
-        </div>
-        {sessions.length === 0 ? (
-          <p className="mt-2 text-xs text-ink-500">{t("security.no_sessions")}</p>
-        ) : (
-          <div className="mt-3 space-y-1.5">
-            {sessions.map((s) => {
-              const DeviceIcon = s.client_type === "mobile" ? Smartphone
-                : s.client_type === "tablet" ? Tablet
-                : s.client_type === "desktop" ? Monitor
-                : Globe;
-              return (
-                <div key={s.id} className="flex items-start gap-2 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-2 text-xs">
-                  <DeviceIcon className="mt-0.5 size-3.5 shrink-0 text-ink-300" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-ink-200">
-                      {s.device_name || s.client_name || s.user_agent?.slice(0, 60) || s.ip || "-"}
-                      {s.is_current && <span className="ml-1.5 text-accent-400">{t("security.session_current")}</span>}
-                    </div>
-                    <div className="text-[10px] text-ink-500">
-                      {s.location || t("session.location_unknown")} · {s.ip || "-"} · {new Date(s.created_at).toLocaleString(locale, { hour12: false })}
-                    </div>
-                  </div>
-                  {!s.is_current && (
-                    <button
-                      onClick={() => void revokeSession(s.id)}
-                      title={t("security.session_revoke")}
-                      className="shrink-0 rounded p-1 text-ink-400 hover:text-danger cursor-pointer"
-                    >
-                      <LogOut className="size-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
-      <Card>
-        <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-100">
-          <History className="size-4" /> {t("security.audit")}
-        </div>
-        {audit.length === 0 ? (
-          <p className="mt-2 text-xs text-ink-500">{t("security.no_records")}</p>
-        ) : (
-          <div className="mt-3 space-y-1.5">
-            {audit.map((a) => (
-              <div key={a.id} className="flex items-start gap-2 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-2 text-xs">
-                {a.success
-                  ? <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ink-300" />
-                  : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" />}
-                <div className="min-w-0 flex-1">
-                  <div className="text-ink-200">
-                    {a.ip || "-"} <span className={a.success ? "text-ink-300" : "text-danger"}>{a.success ? t("security.ok") : t("security.fail")}</span>
-                    {!a.success && a.failure_reason && <span className="text-ink-500"> · {a.failure_reason}</span>}
-                  </div>
-                  <div className="text-[10px] text-ink-500">
-                    {new Date(a.created_at).toLocaleString(locale, { hour12: false })}
-                    {a.user_agent ? ` · ${a.user_agent.slice(0, 60)}` : ""}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {audit.some((a) => !a.success) && (
-          <p className="mt-2 text-[11px] text-danger">{t("security.warn")}</p>
         )}
       </Card>
 

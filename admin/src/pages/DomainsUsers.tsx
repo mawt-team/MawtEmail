@@ -42,6 +42,7 @@ export default function DomainsUsers() {
   const canDNS = can(["domains.read"]);
 
   const [domains, setDomains] = useState<Domain[]>([]);
+  const [domainPage, setDomainPage] = useState(1);
   const [sel, setSel] = useState<number | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [deletedUsers, setDeletedUsers] = useState<User[]>([]);
@@ -62,10 +63,13 @@ export default function DomainsUsers() {
   const [delTotal, setDelTotal] = useState(0);
   const USER_PAGE_SIZE = 20;
   const DEL_PAGE_SIZE = 20;
+  const DOMAIN_PAGE_SIZE = 20;
   const [confirm, setConfirm] = useState<{ title: string; message?: string; fn: () => Promise<void> } | null>(null);
   // 用户详情模态
   const [detail, setDetail] = useState<User | null>(null);
   const [audit, setAudit] = useState<AuditItem[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
   const [newPass, setNewPass] = useState("");
   const [newName, setNewName] = useState("");
   // 配额修改:数值 + 单位(GB/MB)
@@ -76,12 +80,29 @@ export default function DomainsUsers() {
   const [newBind, setNewBind] = useState({ role_id: 0, domain_id: 0 });
   // 邮件审查
   const [mails, setMails] = useState<MailMeta[]>([]);
+  const [mailPage, setMailPage] = useState(1);
+  const [mailTotal, setMailTotal] = useState(0);
   const [mailView, setMailView] = useState<MailView | null>(null);
   const [reviewReason, setReviewReason] = useState("");
   // DNS 指引模态
   const [dnsDomain, setDnsDomain] = useState<Domain | null>(null);
   const [dnsRecords, setDnsRecords] = useState<DNSRecord[]>([]);
   const [dnsChecking, setDnsChecking] = useState(false);
+  const DETAIL_PAGE_SIZE = 10;
+  const visibleDomains = domains.slice((domainPage - 1) * DOMAIN_PAGE_SIZE, domainPage * DOMAIN_PAGE_SIZE);
+  useEffect(() => setDomainPage((p) => Math.min(p, Math.max(1, Math.ceil(domains.length / DOMAIN_PAGE_SIZE)))), [domains.length]);
+
+  async function loadAudit(userID: number, page: number) {
+    const r = await api.get<{ items: AuditItem[]; total: number }>(`/admin/users/${userID}/audit?page=${page}&size=${DETAIL_PAGE_SIZE}`);
+    setAudit(r.items ?? []);
+    setAuditTotal(r.total ?? 0);
+  }
+
+  async function loadReviewMails(userID: number, page: number) {
+    const r = await api.get<{ items: MailMeta[]; total: number }>(`/admin/users/${userID}/mails?page=${page}&size=${DETAIL_PAGE_SIZE}`);
+    setMails(r.items ?? []);
+    setMailTotal(r.total ?? 0);
+  }
 
   async function openDetail(u: User) {
     setDetail(u);
@@ -108,10 +129,10 @@ export default function DomainsUsers() {
     setLimits(initL);
     setOrigLimits({ ...initL });
     setReviewReason("");
+    setAuditPage(1);
     try {
-      const r = await api.get<{ items: AuditItem[] }>(`/admin/users/${u.id}/audit?size=10`);
-      setAudit(r.items ?? []);
-    } catch { setAudit([]); }
+      await loadAudit(u.id, 1);
+    } catch { setAudit([]); setAuditTotal(0); }
     if (canManageRoles) {
       try {
         const [b, ro] = await Promise.all([
@@ -124,14 +145,14 @@ export default function DomainsUsers() {
       } catch { setBindings([]); setRoleOptions([]); }
     }
     if (canReview) {
+      setMailPage(1);
       try {
-        const r = await api.get<{ items: MailMeta[] }>(`/admin/users/${u.id}/mails?size=30`);
-        setMails(r.items ?? []);
-      } catch { setMails([]); }
+        await loadReviewMails(u.id, 1);
+      } catch { setMails([]); setMailTotal(0); }
     }
   }
   function closeDetail() {
-    setDetail(null); setAudit([]); setNewPass(""); setBindings([]); setRoleOptions([]); setMails([]); setMailView(null);
+    setDetail(null); setAudit([]); setAuditTotal(0); setNewPass(""); setBindings([]); setRoleOptions([]); setMails([]); setMailTotal(0); setMailView(null);
   }
 
   async function loadDomains() {
@@ -350,7 +371,7 @@ export default function DomainsUsers() {
           <div className="text-sm font-semibold text-ink-100">{t("domains.title")}</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {domains.map((d) => (
+          {visibleDomains.map((d) => (
             <span key={d.id} className="inline-flex items-center gap-1">
               <button
                 onClick={() => { setSel(d.id); setUserPage(1); }}
@@ -401,6 +422,16 @@ export default function DomainsUsers() {
             </span>
           ))}
         </div>
+        <Pagination
+          page={domainPage}
+          total={domains.length}
+          pageSize={DOMAIN_PAGE_SIZE}
+          onChange={(page) => {
+            setDomainPage(page);
+            const next = domains[(page - 1) * DOMAIN_PAGE_SIZE];
+            if (next) { setSel(next.id); setUserPage(1); }
+          }}
+        />
         {canWriteDomains && (
           <div className="mt-3 flex gap-2">
             <Input placeholder={t("domains.placeholder")} value={newDomain} onChange={(e) => setNewDomain(e.target.value)} className="max-w-xs" />
@@ -816,6 +847,12 @@ export default function DomainsUsers() {
                         </div>
                       ))}
                     </div>
+                    <Pagination
+                      page={mailPage}
+                      total={mailTotal}
+                      pageSize={DETAIL_PAGE_SIZE}
+                      onChange={(p) => { setMailPage(p); if (detail) void loadReviewMails(detail.id, p); }}
+                    />
                   </>
                 )}
               </Card>
@@ -839,6 +876,12 @@ export default function DomainsUsers() {
                   ))}
                 </Table>
               )}
+              <Pagination
+                page={auditPage}
+                total={auditTotal}
+                pageSize={DETAIL_PAGE_SIZE}
+                onChange={(p) => { setAuditPage(p); if (detail) void loadAudit(detail.id, p); }}
+              />
             </Card>
             </div>
 

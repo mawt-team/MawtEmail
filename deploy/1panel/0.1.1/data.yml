@@ -127,3 +127,45 @@ additionalProperties:
           labelZh: 可信反向代理 CIDR
           required: false
           type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTISPAM_ENABLED
+          labelEn: Enable antispam policy
+          labelZh: 启用反垃圾策略
+          required: true
+          type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTISPAM_GREYLIST
+          labelEn: Enable SMTP greylisting
+          labelZh: 启用 SMTP 灰名单
+          required: true
+          type: text
+        - default: 300
+          edit: true
+          envKey: MAWT_ANTISPAM_GREYLIST_TTL
+          labelEn: Greylist delay seconds
+          labelZh: 灰名单等待秒数
+          required: true
+          type: number
+        - default: ""
+          edit: true
+          envKey: MAWT_ANTISPAM_DNSBL
+          labelEn: DNSBL domains (comma-separated)
+          labelZh: DNSBL 域名(逗号分隔)
+          required: false
+          type: text
+        - default: "true"
+          edit: true
+          envKey: MAWT_ANTIVIRUS_ENABLED
+          labelEn: Enable ClamAV scanning
+          labelZh: 启用 ClamAV 病毒扫描
+          required: true
+          type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTIVIRUS_FAIL_CLOSED
+          labelEn: Reject temporarily when scanner fails
+          labelZh: 扫描异常时临时拒收
+          required: true
+          type: text

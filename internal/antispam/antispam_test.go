@@ -24,9 +24,14 @@ func TestGreylist(t *testing.T) {
 		t.Fatal("不同收件人首次应拒绝")
 	}
 	// 已登记条目 TTL 过期 → 放行
-	g.seen[ip.String()+"|a@x.com|b@y.com"] = time.Now().Add(-6 * time.Minute)
+	key := ip.String() + "|a@x.com|b@y.com"
+	g.seen[key] = greylistEntry{firstSeen: time.Now().Add(-6 * time.Minute), lastSeen: time.Now().Add(-6 * time.Minute)}
 	if !g.Allow(ip, "a@x.com", "b@y.com") {
 		t.Fatal("TTL 过后应放行")
+	}
+	// 已通过条目不能重新进入等待期。
+	if !g.Allow(ip, "a@x.com", "b@y.com") {
+		t.Fatal("已通过条目的后续邮件应持续放行")
 	}
 }
 

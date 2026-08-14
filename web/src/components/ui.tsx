@@ -1,7 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { useEffect, useRef, useState, forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type SelectHTMLAttributes } from "react";
-import { X, Info, Eye, EyeOff } from "lucide-react";
+import { X, Info, Eye, EyeOff, ChevronLeft, ChevronRight } from "lucide-react";
 import { useDragResize } from "@/lib/useDragResize";
 import { useI18n } from "@/i18n";
 
@@ -348,6 +348,35 @@ export function EmptyState({ icon, title, hint }: { icon: React.ReactNode; title
       <div className="text-ink-600">{icon}</div>
       <div className="text-sm font-medium text-ink-300">{title}</div>
       {hint && <div className="max-w-xs text-xs text-ink-400">{hint}</div>}
+    </div>
+  );
+}
+
+// ---- Pagination:列表翻页(prev/next + 页码信息) ----
+export function Pagination({ page, total, pageSize, onChange }: {
+  page: number; total: number; pageSize: number; onChange: (page: number) => void;
+}) {
+  const { t } = useI18n();
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (total <= pageSize) return null;
+  const pageInfo = t("common.page_info").replace("{page}", String(page)).replace("{total}", String(totalPages));
+  return (
+    <div className="mt-3 flex items-center justify-center gap-3 text-xs text-ink-400">
+      <button
+        disabled={page <= 1}
+        onClick={() => onChange(page - 1)}
+        className="inline-flex items-center gap-1 rounded-lg border border-ink-700 px-2.5 py-1 text-ink-300 hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+      >
+        <ChevronLeft className="size-3.5" /> {t("common.prev")}
+      </button>
+      <span>{pageInfo}</span>
+      <button
+        disabled={page >= totalPages}
+        onClick={() => onChange(page + 1)}
+        className="inline-flex items-center gap-1 rounded-lg border border-ink-700 px-2.5 py-1 text-ink-300 hover:bg-ink-850 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+      >
+        {t("common.next")} <ChevronRight className="size-3.5" />
+      </button>
     </div>
   );
 }

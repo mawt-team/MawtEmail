@@ -259,14 +259,16 @@ func main() {
 	}
 
 	// 病毒扫描:clamd 客户端(需自行部署 ClamAV),本地投递前扫描;不可达时放行
+	var externalAntivirusScanner func(context.Context, []byte) (string, error)
 	if cfg.Antivirus.Enabled && cfg.Antivirus.ClamdAddr != "" {
 		clamd := antivirus.New(cfg.Antivirus.ClamdAddr, 60*time.Second)
+		externalAntivirusScanner = clamd.Scan
 		if err := clamd.Ping(); err != nil {
 			slog.Warn("clamd 暂不可达,病毒扫描延后生效", "addr", cfg.Antivirus.ClamdAddr, "error", err)
 		} else {
 			slog.Info("ClamAV 病毒扫描已启用", "addr", cfg.Antivirus.ClamdAddr)
 		}
-		router.SetAntivirus(clamd.Scan)
+		router.SetAntivirus(clamd.Scan, cfg.Antivirus.FailClosed)
 	}
 
 	// DNSBL:反垃圾总开关开启且配置了黑名单列表时,未认证 MX 收信的邮件投递前查黑名单,命中转 Spam 文件夹
@@ -468,7 +470,8 @@ func main() {
 	// 外部邮箱代收:每 15 分钟拉取启用账号的新邮件
 	// 注入自动化钩子:外部代收邮件与本地投递共用过滤规则/自动回复/自动转发
 	fetch.AutomationHook = router.ApplyAutomation
-	go externalFetchLoop(ctx, st, mailStorage, cfg.Auth.JWTSecret, cfg.External.InsecureSkipVerify, cfg.External.MaxMessageBytes, logger)
+	fetch.SpamHook = router.MatchSpamRules
+	go externalFetchLoop(ctx, st, mailStorage, cfg.Auth.JWTSecret, cfg.SMTP.Hostname, cfg.External.InsecureSkipVerify, cfg.External.MaxMessageBytes, externalAntivirusScanner, cfg.Antivirus.FailClosed, logger)
 
 	// 日历事件提醒:每 30 秒检查到点提醒并经事件总线推送(SSE)
 	go calendarReminderLoop(ctx, st, bus, logger)
@@ -857,7 +860,7 @@ func runTrashPurge(ctx context.Context, st *store.Store, ms *storage.Storage, lo
 }
 
 // externalFetchLoop 每 15 分钟轮询一次启用代收的外部邮箱账号(参考网易多账号聚合)。
-func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, maxMessageBytes int64, logger *slog.Logger) {
+func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret, smtpHostname string, insecureSkipVerify bool, maxMessageBytes int64, scanner func(context.Context, []byte) (string, error), antivirusFailClosed bool, logger *slog.Logger) {
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -865,13 +868,13 @@ func externalFetchLoop(ctx context.Context, st *store.Store, ms *storage.Storage
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			runExternalFetch(ctx, st, ms, jwtSecret, insecureSkipVerify, maxMessageBytes, logger)
+			runExternalFetch(ctx, st, ms, jwtSecret, smtpHostname, insecureSkipVerify, maxMessageBytes, scanner, antivirusFailClosed, logger)
 		}
 	}
 }
 
 // runExternalFetch 拉取全部启用代收的外部账号。
-func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret string, insecureSkipVerify bool, maxMessageBytes int64, logger *slog.Logger) {
+func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage, jwtSecret, smtpHostname string, insecureSkipVerify bool, maxMessageBytes int64, scanner func(context.Context, []byte) (string, error), antivirusFailClosed bool, logger *slog.Logger) {
 	accounts, err := st.ListExternalAccountsForFetch(ctx)
 	if err != nil {
 		logger.Warn("查询外部代收账号失败", "error", err)
@@ -889,8 +892,11 @@ func runExternalFetch(ctx context.Context, st *store.Store, ms *storage.Storage,
 		acc := &fetch.Account{
 			ID: a.ID, UserID: a.UserID, Provider: a.Provider, Host: a.Host, Port: a.Port,
 			UseTLS: a.UseTLS, Username: a.Username, Password: pass, Folder: a.Folder,
-			InsecureSkipVerify: insecureSkipVerify,
-			MaxMessageBytes:    maxMessageBytes,
+			InsecureSkipVerify:   insecureSkipVerify,
+			MaxMessageBytes:      maxMessageBytes,
+			AllowPrivateEndpoint: fetch.IsConfiguredHost(a.Host, smtpHostname),
+			Scanner:              scanner,
+			AntivirusFailClosed:  antivirusFailClosed,
 		}
 		added, ferr := fetch.FetchOne(ctx, st, ms, acc, logger)
 		errMsg := ""

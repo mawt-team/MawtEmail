@@ -165,6 +165,8 @@ type AntivirusConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// ClamdAddr 是 clamd 监听地址,如 "127.0.0.1:3310"。
 	ClamdAddr string `yaml:"clamd_addr"`
+	// FailClosed 为 true 时,clamd 不可用或扫描异常会临时拒收邮件;默认 false(记录错误后放行)。
+	FailClosed bool `yaml:"fail_closed"`
 }
 
 // ACMEConfig 配置 Let's Encrypt 自动证书(为 SMTP 端口提供证书)。
@@ -291,6 +293,7 @@ func (c *Config) applyEnv() {
 	set("METRICS_ENABLED", func(v string) { c.Metrics.Enabled = v == "true" || v == "1" })
 	set("ANTIVIRUS_ENABLED", func(v string) { c.Antivirus.Enabled = v == "true" || v == "1" })
 	set("ANTIVIRUS_CLAMD_ADDR", func(v string) { c.Antivirus.ClamdAddr = v })
+	set("ANTIVIRUS_FAIL_CLOSED", func(v string) { c.Antivirus.FailClosed = v == "true" || v == "1" })
 	set("ACME_ENABLED", func(v string) { c.Server.ACME.Enabled = v == "true" || v == "1" })
 	set("ACME_EMAIL", func(v string) { c.Server.ACME.Email = v })
 	set("ACME_HTTP_ADDR", func(v string) { c.Server.ACME.HTTPAddr = v })

@@ -20,6 +20,12 @@ services:
       timeout: 5s
       retries: 5
 
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamavdata:/var/lib/clamav
+
   mawtemail:
     build: .
     image: mawtemail:latest
@@ -27,6 +33,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      clamav:
+        condition: service_started
     ports:
       - "25:25"      # SMTP 收信(MX)
       - "465:465"    # SMTPS 提交
@@ -45,6 +53,13 @@ services:
       MAWT_DKIM_ENABLED: "true"
       MAWT_DKIM_SELECTOR: ${MAWT_DKIM_SELECTOR:-mawtemail}
       MAWT_DKIM_PRIVATE_KEY_FILE: "./keys/dkim.pem"
+      MAWT_ANTISPAM_ENABLED: ${MAWT_ANTISPAM_ENABLED:-false}
+      MAWT_ANTISPAM_GREYLIST: ${MAWT_ANTISPAM_GREYLIST:-false}
+      MAWT_ANTISPAM_GREYLIST_TTL: ${MAWT_ANTISPAM_GREYLIST_TTL:-300}
+      MAWT_ANTISPAM_DNSBL: ${MAWT_ANTISPAM_DNSBL:-}
+      MAWT_ANTIVIRUS_ENABLED: ${MAWT_ANTIVIRUS_ENABLED:-true}
+      MAWT_ANTIVIRUS_CLAMD_ADDR: "clamav:3310"
+      MAWT_ANTIVIRUS_FAIL_CLOSED: ${MAWT_ANTIVIRUS_FAIL_CLOSED:-false}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - ./keys:/app/keys:ro
@@ -55,3 +70,4 @@ volumes:
   pgdata:
   maildata:
   logs:
+  clamavdata:

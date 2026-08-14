@@ -15,13 +15,19 @@ import (
 // TTL 内拒绝,超过 TTL 放行。条目定期清理,防止无限增长。
 type Greylist struct {
 	mu   sync.Mutex
-	seen map[string]time.Time
+	seen map[string]greylistEntry
 	ttl  time.Duration
+}
+
+type greylistEntry struct {
+	firstSeen time.Time
+	lastSeen  time.Time
+	passed    bool
 }
 
 // NewGreylist 创建灰名单,ttl 为放行前的等待时长(通常 5 分钟)。
 func NewGreylist(ttl time.Duration) *Greylist {
-	return &Greylist{seen: make(map[string]time.Time), ttl: ttl}
+	return &Greylist{seen: make(map[string]greylistEntry), ttl: ttl}
 }
 
 // Allow 判定 (ip, from, rcpt) 是否放行:
@@ -32,18 +38,25 @@ func (g *Greylist) Allow(ip net.IP, from, rcpt string) bool {
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	first, ok := g.seen[key]
+	entry, ok := g.seen[key]
 	if !ok {
 		// 首次见到:登记并拒绝,要求发件方重试
-		g.seen[key] = now
+		g.seen[key] = greylistEntry{firstSeen: now, lastSeen: now}
 		g.cleanupLocked(now)
 		return false
 	}
-	if now.Sub(first) < g.ttl {
+	entry.lastSeen = now
+	if entry.passed {
+		g.seen[key] = entry
+		return true
+	}
+	if now.Sub(entry.firstSeen) < g.ttl {
+		g.seen[key] = entry
 		return false
 	}
-	// TTL 已过:放行(刷新时间,避免下次又拒绝)
-	g.seen[key] = now
+	// TTL 已过:标记为已通过,后续邮件持续放行直到条目因长期不活跃被清理。
+	entry.passed = true
+	g.seen[key] = entry
 	return true
 }
 
@@ -53,8 +66,8 @@ func (g *Greylist) cleanupLocked(now time.Time) {
 		return
 	}
 	cutoff := now.Add(-2 * g.ttl)
-	for k, t := range g.seen {
-		if t.Before(cutoff) {
+	for k, entry := range g.seen {
+		if entry.lastSeen.Before(cutoff) {
 			delete(g.seen, k)
 		}
 	}

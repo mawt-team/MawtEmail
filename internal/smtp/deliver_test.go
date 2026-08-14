@@ -2,6 +2,7 @@ package smtp
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -9,6 +10,56 @@ import (
 	"github.com/mawtemail/mawtemail/internal/storage"
 	"github.com/mawtemail/mawtemail/internal/store"
 )
+
+func TestScanMessagePolicy(t *testing.T) {
+	t.Run("virus is always rejected", func(t *testing.T) {
+		r := &Router{scanner: func(context.Context, []byte) (string, error) {
+			return "Eicar-Test-Signature", errors.New("found")
+		}}
+		var virusErr *VirusError
+		if err := r.scanMessage(context.Background(), []byte("mail")); !errors.As(err, &virusErr) {
+			t.Fatalf("expected VirusError, got %v", err)
+		}
+	})
+	t.Run("scanner failure is open by default", func(t *testing.T) {
+		r := &Router{scanner: func(context.Context, []byte) (string, error) { return "", errors.New("offline") }}
+		if err := r.scanMessage(context.Background(), []byte("mail")); err != nil {
+			t.Fatalf("fail-open should allow mail: %v", err)
+		}
+	})
+	t.Run("scanner failure can be closed", func(t *testing.T) {
+		r := &Router{
+			scanner:             func(context.Context, []byte) (string, error) { return "", errors.New("offline") },
+			antivirusFailClosed: true,
+		}
+		if err := r.scanMessage(context.Background(), []byte("mail")); err == nil {
+			t.Fatal("fail-closed should reject mail temporarily")
+		}
+	})
+}
+
+func TestMatchesSpamFields(t *testing.T) {
+	raw := []byte("From: Offers <offers@example.com>\r\nSubject: Limited Deal\r\nX-Campaign: summer-42\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nClaim your coupon today")
+	tests := []struct {
+		name  string
+		field string
+		word  string
+		want  bool
+	}{
+		{"from", "from_address", "offers@EXAMPLE.com", true},
+		{"subject", "subject", "limited deal", true},
+		{"body", "body", "COUPON", true},
+		{"header", "header", "summer-42", true},
+		{"miss", "subject", "invoice", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matchesSpamFields(map[string][]string{tt.field: {tt.word}}, raw); got != tt.want {
+				t.Fatalf("matchesSpamFields() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestIsDNSBLSpam(t *testing.T) {
 	r := &Router{}

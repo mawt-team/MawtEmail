@@ -913,8 +913,13 @@ func (s *Store) classificationWhere(ctx context.Context, category string) string
 			col = "from_address"
 		case "subject":
 			col = "subject"
+		case "body":
+			col = "body_text"
+		case "header":
+			// 邮件原文不入库;在已索引的常用头字段中匹配。
+			col = "concat_ws(' ', subject, from_address, to_addresses, cc_addresses, message_id)"
 		default:
-			continue // body/header 暂不支持
+			continue
 		}
 		for _, kw := range keywords {
 			// 转义 LIKE 通配符与单引号(防 SQL 注入与语法破坏)

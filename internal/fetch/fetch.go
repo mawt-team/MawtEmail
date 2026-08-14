@@ -28,6 +28,9 @@ import (
 // 外部代收邮件与本地投递共用同一套用户自动化,保证行为一致;nil 表示不启用。
 var AutomationHook func(ctx context.Context, domainName string, u *domain.User, from string, rel string, data []byte)
 
+// SpamHook 由 SMTP 路由注入,让外部代收复用管理端 spam 分类规则。
+var SpamHook func(ctx context.Context, data []byte) bool
+
 // Account 是代收任务的输入(密码已解密)。
 type Account struct {
 	ID       int64
@@ -42,6 +45,10 @@ type Account struct {
 	// InsecureSkipVerify 为 true 时跳过 TLS 证书校验(自签名证书环境用,默认校验证书)。
 	InsecureSkipVerify bool
 	MaxMessageBytes    int64
+	// AllowPrivateEndpoint 仅用于配置中明确声明的本机邮件主机名。
+	AllowPrivateEndpoint bool
+	Scanner              func(ctx context.Context, data []byte) (string, error)
+	AntivirusFailClosed  bool
 }
 
 const (
@@ -51,15 +58,30 @@ const (
 
 var externalResolver = net.DefaultResolver
 
-// ValidateEndpoint resolves an external mailbox host and rejects every
-// non-public destination. Callers must repeat this check immediately before
-// dialing because DNS may change after the account is saved.
-func ValidateEndpoint(ctx context.Context, host string, port int) error {
-	_, err := resolvePublicIPs(ctx, host, port)
+// ValidateEndpoint resolves an external mailbox host and rejects non-public
+// destinations, except an exact deployment-configured mail hostname. Callers
+// repeat this check immediately before dialing because DNS may change later.
+func ValidateEndpoint(ctx context.Context, host string, port int, allowedPrivateHosts ...string) error {
+	allowPrivate := false
+	for _, allowed := range allowedPrivateHosts {
+		if IsConfiguredHost(host, allowed) {
+			allowPrivate = true
+			break
+		}
+	}
+	_, err := resolveEndpointIPs(ctx, host, port, allowPrivate)
 	return err
 }
 
-func resolvePublicIPs(ctx context.Context, host string, port int) ([]netip.Addr, error) {
+// IsConfiguredHost 对规范化后的主机名做精确比较,不允许后缀或子串匹配。
+func IsConfiguredHost(host, configured string) bool {
+	normalize := func(value string) string {
+		return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+	}
+	return normalize(host) != "" && normalize(host) == normalize(configured)
+}
+
+func resolveEndpointIPs(ctx context.Context, host string, port int, allowPrivate bool) ([]netip.Addr, error) {
 	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
 	if host == "" || port < 1 || port > 65535 {
 		return nil, errors.New("invalid external mailbox endpoint")
@@ -81,11 +103,17 @@ func resolvePublicIPs(ctx context.Context, host string, port int) ([]netip.Addr,
 		}
 	}
 	for _, addr := range addrs {
-		if !isPublicDestination(addr) {
+		if !isPublicDestination(addr) && !(allowPrivate && isConfiguredLocalDestination(addr)) {
 			return nil, fmt.Errorf("external mailbox resolves to a non-public address: %s", addr)
 		}
 	}
 	return addrs, nil
+}
+
+func isConfiguredLocalDestination(addr netip.Addr) bool {
+	return addr.IsValid() && (addr.IsPrivate() || addr.IsLoopback()) &&
+		!addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast() &&
+		!addr.IsMulticast() && !addr.IsUnspecified()
 }
 
 func isPublicDestination(addr netip.Addr) bool {
@@ -94,8 +122,8 @@ func isPublicDestination(addr netip.Addr) bool {
 		!addr.IsMulticast() && !addr.IsUnspecified()
 }
 
-func dialExternal(ctx context.Context, host string, port int) (net.Conn, error) {
-	addrs, err := resolvePublicIPs(ctx, host, port)
+func dialExternal(ctx context.Context, host string, port int, allowPrivate bool) (net.Conn, error) {
+	addrs, err := resolveEndpointIPs(ctx, host, port, allowPrivate)
 	if err != nil {
 		return nil, err
 	}
@@ -119,9 +147,19 @@ func maxMessageBytes(acc *Account) int64 {
 	return defaultMaxMessageBytes
 }
 
+func scanFetchedMessage(ctx context.Context, acc *Account, data []byte) (string, error) {
+	if acc.Scanner == nil {
+		return "", nil
+	}
+	return acc.Scanner(ctx, data)
+}
+
 // SaveMail 把一封原始邮件写入用户 Maildir 并建立索引(按 Message-ID 去重)。
 // 返回 false 表示重复(已存在)。folder 为本地目标文件夹(inbox 等)。
 func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID int64, folder string, raw []byte, externalID int64) (bool, error) {
+	if SpamHook != nil && SpamHook(ctx, raw) {
+		folder = "spam"
+	}
 	u, err := st.GetUserByID(ctx, userID)
 	if err != nil {
 		return false, err
@@ -199,7 +237,7 @@ type pop3Conn struct {
 }
 
 func dialPOP3(ctx context.Context, acc *Account) (*pop3Conn, error) {
-	conn, err := dialExternal(ctx, acc.Host, acc.Port)
+	conn, err := dialExternal(ctx, acc.Host, acc.Port, acc.AllowPrivateEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +344,18 @@ func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 			}
 			raw = append(raw, line...)
 		}
+		virus, scanErr := scanFetchedMessage(ctx, acc, raw)
+		if virus != "" {
+			logger.Warn("外部 POP3 邮件被病毒扫描拦截", "account", acc.ID, "msg", n, "virus", virus)
+			_, _ = pc.cmd(fmt.Sprintf("DELE %d", n))
+			continue
+		}
+		if scanErr != nil {
+			logger.Warn("外部 POP3 邮件病毒扫描失败", "account", acc.ID, "msg", n, "error", scanErr)
+			if acc.AntivirusFailClosed {
+				return added, fmt.Errorf("病毒扫描服务不可用: %w", scanErr)
+			}
+		}
 		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)
 		if err != nil {
 			logger.Warn("POP3 落库失败", "account", acc.ID, "error", err)
@@ -324,7 +374,7 @@ func fetchPOP3(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 // ---- IMAP(go-imap/v2) ----
 
 func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
-	conn, err := dialExternal(ctx, acc.Host, acc.Port)
+	conn, err := dialExternal(ctx, acc.Host, acc.Port, acc.AllowPrivateEndpoint)
 	if err != nil {
 		return 0, fmt.Errorf("IMAP connection failed: %w", err)
 	}
@@ -397,6 +447,20 @@ func fetchIMAP(ctx context.Context, st *store.Store, ms *storage.Storage, acc *A
 		if int64(len(raw)) > maxMessageBytes(acc) {
 			logger.Warn("external IMAP message exceeds size limit", "account", acc.ID, "size", len(raw))
 			continue
+		}
+		virus, scanErr := scanFetchedMessage(ctx, acc, raw)
+		if virus != "" {
+			logger.Warn("外部 IMAP 邮件被病毒扫描拦截", "account", acc.ID, "uid", m.UID, "virus", virus)
+			_, _ = client.Store(imap.SeqSetNum(uint32(m.UID)), &imap.StoreFlags{
+				Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen},
+			}, nil).Collect()
+			continue
+		}
+		if scanErr != nil {
+			logger.Warn("外部 IMAP 邮件病毒扫描失败", "account", acc.ID, "uid", m.UID, "error", scanErr)
+			if acc.AntivirusFailClosed {
+				return added, fmt.Errorf("病毒扫描服务不可用: %w", scanErr)
+			}
 		}
 		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)
 		if err != nil {

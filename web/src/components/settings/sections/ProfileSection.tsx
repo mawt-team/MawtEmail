@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Download, Trash2, MonitorSmartphone, Monitor, Smartphone, Tablet, Globe, LogOut, Info } from "lucide-react";
-import { Avatar, Button, Card, Input, toast } from "@/components/ui";
+import { Camera, Download, Trash2, MonitorSmartphone, Monitor, Smartphone, Tablet, Globe, LogOut, Info, History, ShieldCheck, AlertTriangle } from "lucide-react";
+import { Avatar, Button, Card, Input, Pagination, toast } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 import { api, type Me } from "@/api/client";
@@ -10,6 +10,7 @@ import TrustedEmailSettings from "../TrustedEmailSettings";
 // 头像缩图边长与上限(服务端另限 256KB)
 const AVATAR_SIZE = 128;
 const AVATAR_MAX_BYTES = 8 * 1024 * 1024;
+const ACTIVITY_PAGE_SIZE = 10;
 
 // 容量格式化
 function fmtBytes(n: number): string {
@@ -65,6 +66,13 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
     client_type: string; client_name: string; os_name: string; location: string;
     created_at: string; last_seen_at: string; is_current?: boolean;
   }[]>([]);
+  const [sessionPage, setSessionPage] = useState(1);
+  const [audit, setAudit] = useState<{
+    id: number; ip: string; user_agent: string; location?: string;
+    success: boolean; failure_reason: string; created_at: string;
+  }[]>([]);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
 
   // 同步显示名(auth store 刷新后)
   useEffect(() => {
@@ -85,11 +93,27 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
     api.get<{ items: typeof sessions }>("/sessions").then((r) => setSessions(r.items ?? [])).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    api.get<{ items: typeof audit; total: number }>(`/audit?page=${auditPage}&size=${ACTIVITY_PAGE_SIZE}`)
+      .then((r) => {
+        setAudit(r.items ?? []);
+        setAuditTotal(r.total ?? 0);
+      })
+      .catch(() => {
+        setAudit([]);
+        setAuditTotal(0);
+      });
+  }, [auditPage]);
+
   // 撤销远程设备会话
   async function revokeSession(id: number) {
     try {
       await api.del(`/sessions/${id}`);
-      setSessions((prev) => prev.filter((s) => s.id !== id));
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        setSessionPage((page) => Math.min(page, Math.max(1, Math.ceil(next.length / ACTIVITY_PAGE_SIZE))));
+        return next;
+      });
       toast(t("security.session_revoked"));
     } catch (e) {
       toast(e instanceof Error ? e.message : t("settings.save_failed"));
@@ -160,6 +184,7 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
   }
 
   const pct = quota && quota.quota_bytes > 0 ? quota.used_bytes / quota.quota_bytes : 0;
+  const visibleSessions = sessions.slice((sessionPage - 1) * ACTIVITY_PAGE_SIZE, sessionPage * ACTIVITY_PAGE_SIZE);
 
   return (
     <>
@@ -234,7 +259,7 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
           <p className="mt-3 text-xs text-ink-500">{t("security.no_sessions")}</p>
         ) : (
           <div className="mt-3 space-y-1.5">
-            {sessions.map((s) => {
+            {visibleSessions.map((s) => {
               const DeviceIcon = s.client_type === "mobile" ? Smartphone
                 : s.client_type === "tablet" ? Tablet
                 : s.client_type === "desktop" ? Monitor
@@ -265,6 +290,39 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
             })}
           </div>
         )}
+        <Pagination page={sessionPage} total={sessions.length} pageSize={ACTIVITY_PAGE_SIZE} onChange={setSessionPage} />
+      </Card>
+
+      <Card>
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-ink-100">
+          <History className="size-4" /> {t("security.audit")}
+        </div>
+        {audit.length === 0 ? (
+          <p className="mt-2 text-xs text-ink-500">{t("security.no_records")}</p>
+        ) : (
+          <div className="mt-3 space-y-1.5">
+            {audit.map((a) => (
+              <div key={a.id} className="flex items-start gap-2 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-2 text-xs">
+                {a.success
+                  ? <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ink-300" />
+                  : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" />}
+                <div className="min-w-0 flex-1">
+                  <div className="text-ink-200">
+                    {a.location ? `${a.location} · ` : ""}{a.ip || "-"}{" "}
+                    <span className={a.success ? "text-ink-300" : "text-danger"}>{a.success ? t("security.ok") : t("security.fail")}</span>
+                    {!a.success && a.failure_reason && <span className="text-ink-500"> · {a.failure_reason}</span>}
+                  </div>
+                  <div className="text-[10px] text-ink-500">
+                    {new Date(a.created_at).toLocaleString(locale, { hour12: false })}
+                    {a.user_agent ? ` · ${a.user_agent.slice(0, 60)}` : ""}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {audit.some((a) => !a.success) && <p className="mt-2 text-[11px] text-danger">{t("security.warn")}</p>}
+        <Pagination page={auditPage} total={auditTotal} pageSize={ACTIVITY_PAGE_SIZE} onChange={setAuditPage} />
       </Card>
     </>
   );

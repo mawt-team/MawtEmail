@@ -194,7 +194,7 @@ func (s *Server) handleAdminListAudit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMyAudit(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
-	items, _, err := s.store.ListLoginAudit(r.Context(), currentUserID(r), page, size)
+	items, total, err := s.store.ListLoginAudit(r.Context(), currentUserID(r), page, size)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询登录记录失败")
 		return
@@ -204,7 +204,7 @@ func (s *Server) handleMyAudit(w http.ResponseWriter, r *http.Request) {
 			items[i].Location = s.geoipDB.Lookup(items[i].IP)
 		}
 	}
-	writeItems(w, items)
+	writePaged(w, items, total)
 }
 
 // handleAdminListDMARCReports 分页返回接收的 DMARC 聚合报告(管理员)。

@@ -81,12 +81,25 @@ func (c *Client) Scan(ctx context.Context, data []byte) (string, error) {
 	return "", fmt.Errorf("clamd 响应异常: %q", resp)
 }
 
-// Ping 检查 clamd 是否可用(供启动时探测与日志)。
+// Ping 通过 clamd PING/PONG 协议检查扫描引擎,而不只是检测端口可连接。
 func (c *Client) Ping() error {
 	conn, err := net.DialTimeout("tcp", c.addr, 3*time.Second)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte("zPING\x00")); err != nil {
+		return err
+	}
+	buf := make([]byte, 32)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return err
+	}
+	resp := strings.Trim(strings.TrimSpace(string(buf[:n])), "\x00")
+	if resp != "PONG" {
+		return fmt.Errorf("clamd PING 响应异常: %q", resp)
+	}
 	return nil
 }

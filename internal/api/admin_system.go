@@ -11,7 +11,7 @@ import (
 // Version 是服务版本号(客户端「关于我们」与管理端系统状态页展示)。
 // 构建脚本通过 -ldflags "-X github.com/mawtemail/mawtemail/internal/api.Version=<ver>" 注入;
 // 未注入时为开发默认值。
-var Version = "0.0.13"
+var Version = "0.0.14"
 
 // handlePublicVersion 返回公开版本信息(客户端「关于我们」页展示,无需认证)。
 func (s *Server) handlePublicVersion(w http.ResponseWriter, _ *http.Request) {
@@ -73,7 +73,17 @@ func (s *Server) handleAdminSystemStatus(w http.ResponseWriter, r *http.Request)
 		"listeners":      listeners,
 		"database":       dbStatus,
 		"clamd":          clamdStatus,
-		"metrics":        metricsValues,
-		"outbox":         outbox,
+		"antivirus": map[string]any{
+			"enabled":     s.cfg.Antivirus.Enabled,
+			"fail_closed": s.cfg.Antivirus.FailClosed,
+		},
+		"antispam": map[string]any{
+			"enabled":      s.cfg.Antispam.Enabled,
+			"greylist":     s.cfg.Antispam.Greylist,
+			"greylist_ttl": s.cfg.Antispam.GreylistTTL,
+			"dnsbl_count":  len(s.cfg.Antispam.DNSBL),
+		},
+		"metrics": metricsValues,
+		"outbox":  outbox,
 	})
 }

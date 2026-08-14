@@ -8,6 +8,9 @@ export const zhCN: Record<string, string> = {
   "common.delete": "删除",
   "common.edit": "编辑",
   "common.close": "关闭",
+  "common.prev": "上一页",
+  "common.next": "下一页",
+  "common.page_info": "第 {page} / {total} 页",
   "common.refresh": "刷新",
   "common.loading": "加载中...",
   "common.request_failed": "请求失败 ({status})",
@@ -415,7 +418,7 @@ export const zhCN: Record<string, string> = {
   "login.devices_evicted": "登录设备已达上限，已自动登出 {n} 台旧设备",
   // 安全
   "security.2fa": "双因素认证(2FA)",
-  "security.audit": "登录记录",
+  "security.audit": "登录日志",
   "security.no_records": "暂无记录",
   "security.notify": "新邮件桌面通知",
   "security.notify_hint": "浏览器后台时收到新邮件弹出系统通知",

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2, RefreshCw, Pencil, X } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, Input, ConfirmModal, Badge, FieldRow, PageHeader, Table, TableEmpty, Tr, Td, toast, cn } from "@/components/ui";
+import { Button, Card, Input, ConfirmModal, Badge, FieldRow, PageHeader, Pagination, Table, TableEmpty, Tr, Td, toast, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -18,6 +18,7 @@ interface PermModule {
   module: string;
   codes: string[];
 }
+const PAGE_SIZE = 20;
 
 // 权限标签:模块名 · 操作名(如「用户管理 · 管理」)
 function permLabel(code: string, t: (k: string) => string) {
@@ -51,11 +52,14 @@ export default function Roles() {
   const canWrite = user?.is_admin || permissions.includes("roles.write");
 
   const [roles, setRoles] = useState<Role[]>([]);
+  const [page, setPage] = useState(1);
   const [modules, setModules] = useState<PermModule[]>([]);
   const [confirm, setConfirm] = useState<{ title: string; message?: string; fn: () => Promise<void> } | null>(null);
   const [editing, setEditing] = useState<Role | null | "new">(null);
   const [form, setForm] = useState({ code: "", name: "", description: "" });
   const [checked, setChecked] = useState<Set<string>>(new Set());
+  const visibleRoles = roles.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  useEffect(() => setPage((p) => Math.min(p, Math.max(1, Math.ceil(roles.length / PAGE_SIZE)))), [roles.length]);
 
   async function loadRoles() {
     const rs = await api.get<Role[]>("/admin/roles");
@@ -139,7 +143,7 @@ export default function Roles() {
       />
       <Card>
         <Table head={[t("roles.name"), t("roles.code"), t("roles.perms"), ""]}>
-          {roles.map((r) => (
+          {visibleRoles.map((r) => (
             <Tr key={r.id}>
               <Td>
                 <span className="inline-flex items-center gap-1.5">
@@ -196,6 +200,7 @@ export default function Roles() {
           ))}
         </Table>
         {roles.length === 0 && <TableEmpty colSpan={4} title={t("roles.perm_none")} />}
+        <Pagination page={page} total={roles.length} pageSize={PAGE_SIZE} onChange={setPage} />
       </Card>
 
       {editing && (

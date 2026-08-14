@@ -53,6 +53,7 @@ antispam:
 antivirus:
   enabled: false
   clamd_addr: "127.0.0.1:3310"
+  fail_closed: false       # true=扫描服务异常时临时拒收;false=记录错误后放行
 
 # Prometheus 指标(HTTP 端口暴露 GET /metrics)
 metrics:
