@@ -283,68 +283,93 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		mid := fmt.Sprintf("<%s@%s>", randomHex(16), s.hostname)
 		extra["Message-ID"] = mid
 
-		// 邮件追踪:仅对 HTML 邮件生效,正文尾部注入 1px 像素并按收件人登记(失败不阻断发送)
-		itHtml := it.html
-		if req.Track && itHtml != "" {
+		buildMessage := func(html string, includeBcc bool) ([]byte, error) {
+			if req.ForwardOf > 0 {
+				return mailparse.BuildForwardMessage(req.Subject, from, it.to, it.cc, it.bcc,
+					it.body, html, forwardRaw, s.hostname, extra, includeBcc)
+			}
+			return mailparse.BuildMessage(req.Subject, from, it.to, it.cc, it.bcc,
+				it.body, html, files, s.hostname, extra, includeBcc)
+		}
+
+		// Sent 副本保留 Bcc 头,但不包含追踪像素,避免发件人打开时误触发。
+		sentBody, err := buildMessage(it.html, true)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "构造邮件失败")
+			return
+		}
+		threadRefs := ""
+		if req.InReplyTo != "" {
+			threadRefs = s.threadReferences(r, c.UserID, req.InReplyTo)
+			sentBody = mailparse.AddThreadHeaders(sentBody, req.InReplyTo, threadRefs)
+		}
+
+		rcpts := allRecipients(it.to, it.cc, it.bcc)
+		if req.Track && it.html != "" {
 			pixelURL := pixelBase
 			if pixelURL == "" {
 				pixelURL = "https://" + s.hostname
 			}
-			for _, rcpt := range it.to {
-				token := randomHex(24)
-				if err := s.store.CreateMailTracking(r.Context(), c.UserID, mid, rcpt, token); err != nil {
-					s.logger.Warn("登记邮件追踪失败", "rcpt", rcpt, "error", err)
+			tokens := make(map[string]string, len(rcpts))
+			for _, rcpt := range rcpts {
+				key := strings.ToLower(strings.TrimSpace(rcpt))
+				token, known := tokens[key]
+				if !known {
+					token = randomHex(24)
+					if trackErr := s.store.CreateMailTracking(r.Context(), c.UserID, mid, rcpt, token); trackErr != nil {
+						s.logger.Warn("登记邮件追踪失败", "rcpt", rcpt, "error", trackErr)
+						token = ""
+					}
+					tokens[key] = token
 				}
-				itHtml += fmt.Sprintf(
-					`<img src="%s/api/v1/track/%s" width="1" height="1" style="display:none" alt=""/>`,
-					pixelURL, token)
+
+				html := it.html
+				if token != "" {
+					html = appendTrackingPixel(html, pixelURL, token)
+				}
+				body, buildErr := buildMessage(html, false)
+				if buildErr != nil {
+					writeErr(w, http.StatusInternalServerError, "构造邮件失败")
+					return
+				}
+				if req.InReplyTo != "" {
+					body = mailparse.AddThreadHeaders(body, req.InReplyTo, threadRefs)
+				}
+
+				if !sendAt.IsZero() {
+					oid, queueErr := s.router.EnqueueScheduled(r.Context(), from, rcpt, body, sendAt)
+					if queueErr != nil {
+						writeErr(w, http.StatusInternalServerError, "延迟投递入队失败: "+queueErr.Error())
+						return
+					}
+					outboxIDs = append(outboxIDs, oid)
+					continue
+				}
+				msg := &smtp.Message{From: from, Rcpts: []string{rcpt}, Data: body}
+				if deliverErr := s.router.DeliverWithoutSent(r.Context(), msg); deliverErr != nil {
+					writeErr(w, http.StatusInternalServerError, "投递失败: "+deliverErr.Error())
+					return
+				}
 			}
+			s.router.SaveSentCopy(r.Context(), from, sentBody)
+			continue
 		}
 
-		// 构造原始邮件:转发时内嵌原邮件为 message/rfc822,回复时追加线程头。
-		// 投递副本不含 Bcc 头(避免泄露密送);Sent 副本保留 Bcc 头(发件人自留可见)。
-		// 邮件追踪像素仅注入投递副本——Sent 副本保留原始正文,避免发件人打开时误触发已读。
-		var body []byte     // 投递用(无 Bcc 头,含追踪像素)
-		var sentBody []byte // Sent 副本(有 Bcc 头,不含追踪像素)
-		if req.ForwardOf > 0 {
-			body, err = mailparse.BuildForwardMessage(req.Subject, from, it.to, it.cc, it.bcc,
-				it.body, itHtml, forwardRaw, s.hostname, extra, false)
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, "构造邮件失败")
-				return
-			}
-			sentBody, err = mailparse.BuildForwardMessage(req.Subject, from, it.to, it.cc, it.bcc,
-				it.body, it.html, forwardRaw, s.hostname, extra, true)
-		} else {
-			body, err = mailparse.BuildMessage(req.Subject, from, it.to, it.cc, it.bcc,
-				it.body, itHtml, files, s.hostname, extra, false)
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, "构造邮件失败")
-				return
-			}
-			sentBody, err = mailparse.BuildMessage(req.Subject, from, it.to, it.cc, it.bcc,
-				it.body, it.html, files, s.hostname, extra, true)
-		}
+		body, err := buildMessage(it.html, false)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "构造邮件失败")
 			return
 		}
 		if req.InReplyTo != "" {
-			body = mailparse.AddThreadHeaders(body, req.InReplyTo, s.threadReferences(r, c.UserID, req.InReplyTo))
-			sentBody = mailparse.AddThreadHeaders(sentBody, req.InReplyTo, s.threadReferences(r, c.UserID, req.InReplyTo))
+			body = mailparse.AddThreadHeaders(body, req.InReplyTo, threadRefs)
 		}
-
-		// 投递:本地收件人直投 Maildir,外域进入外发队列;发件人 Sent 副本由 Router 处理
-		rcpts := append(append([]string{}, it.to...), it.cc...)
-		rcpts = append(rcpts, it.bcc...)
 		msg := &smtp.Message{From: from, Rcpts: rcpts, Data: body, SentData: sentBody}
 
-		// 延迟投递:全部收件人入队延迟投递(到点前不投递),Sent 副本立即留底
 		if !sendAt.IsZero() {
 			for _, rcpt := range rcpts {
-				oid, err := s.router.EnqueueScheduled(r.Context(), from, rcpt, body, sendAt)
-				if err != nil {
-					writeErr(w, http.StatusInternalServerError, "延迟投递入队失败: "+err.Error())
+				oid, queueErr := s.router.EnqueueScheduled(r.Context(), from, rcpt, body, sendAt)
+				if queueErr != nil {
+					writeErr(w, http.StatusInternalServerError, "延迟投递入队失败: "+queueErr.Error())
 					return
 				}
 				outboxIDs = append(outboxIDs, oid)
@@ -353,8 +378,8 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if err := s.router.Deliver(r.Context(), msg); err != nil {
-			writeErr(w, http.StatusInternalServerError, "投递失败: "+err.Error())
+		if deliverErr := s.router.Deliver(r.Context(), msg); deliverErr != nil {
+			writeErr(w, http.StatusInternalServerError, "投递失败: "+deliverErr.Error())
 			return
 		}
 	}
@@ -392,6 +417,20 @@ func randomHex(n int) string {
 		return strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	return hex.EncodeToString(b)
+}
+
+func allRecipients(to, cc, bcc []string) []string {
+	rcpts := make([]string, 0, len(to)+len(cc)+len(bcc))
+	rcpts = append(rcpts, to...)
+	rcpts = append(rcpts, cc...)
+	rcpts = append(rcpts, bcc...)
+	return rcpts
+}
+
+func appendTrackingPixel(html, pixelBase, token string) string {
+	return html + fmt.Sprintf(
+		`<img src="%s/api/v1/track/%s" width="1" height="1" style="display:none" alt=""/>`,
+		pixelBase, token)
 }
 
 // receiptHeader 构造已读回执请求头(请求时写入 Disposition-Notification-To)。

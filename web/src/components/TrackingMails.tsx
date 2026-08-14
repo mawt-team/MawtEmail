@@ -27,6 +27,7 @@ export default function TrackingMails({ onOpenMail }: { onOpenMail?: (id: number
 
   const [items, setItems] = useState<TrackingMail[]>([]);
   const [total, setTotal] = useState(0);
+  const [listTotal, setListTotal] = useState(0);
   const [readTotal, setReadTotal] = useState(0);
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -47,6 +48,7 @@ export default function TrackingMails({ onOpenMail }: { onOpenMail?: (id: number
       const data = await api.get<TrackingListResp>(`/tracking?${params.toString()}`);
       setItems(data.items ?? []);
       setTotal(data.total ?? 0);
+      setListTotal(data.list_total ?? data.total ?? 0);
       setReadTotal(data.read_total ?? 0);
       setUnreadTotal(data.unread_total ?? 0);
     } catch (e) {
@@ -71,7 +73,7 @@ export default function TrackingMails({ onOpenMail }: { onOpenMail?: (id: number
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(listTotal / PAGE_SIZE));
 
   return (
     <div className="flex h-full flex-col">
@@ -149,7 +151,7 @@ export default function TrackingMails({ onOpenMail }: { onOpenMail?: (id: number
           </button>
         </div>
         <div className="text-xs text-ink-400">
-          {t("list.total").replace("{n}", String(total))}
+          {t("list.total").replace("{n}", String(listTotal))}
         </div>
       </div>
 
@@ -218,7 +220,7 @@ export default function TrackingMails({ onOpenMail }: { onOpenMail?: (id: number
       </div>
 
       {/* 分页 */}
-      {total > 0 && (
+      {listTotal > 0 && (
         <div className="flex items-center justify-between border-t border-ink-700 bg-ink-900 px-5 py-2">
           <div className="text-xs text-ink-400">
             {t("tracking.page_info").replace("{page}", String(page)).replace("{total}", String(totalPages))}

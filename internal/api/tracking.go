@@ -34,7 +34,7 @@ func (s *Server) handleListTracking(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid := currentUserID(r)
 
-	_, readTotal, unreadTotal, err := s.store.CountTrackingMails(ctx, uid, filter)
+	total, readTotal, unreadTotal, err := s.store.CountTrackingMails(ctx, uid, filter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询追踪统计失败")
 		return
@@ -51,7 +51,8 @@ func (s *Server) handleListTracking(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":        items,
-		"total":        listTotal,
+		"total":        total,
+		"list_total":   listTotal,
 		"read_total":   readTotal,
 		"unread_total": unreadTotal,
 	})

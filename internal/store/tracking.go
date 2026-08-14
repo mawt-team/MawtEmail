@@ -70,7 +70,7 @@ func (s *Store) CreateMailTracking(ctx context.Context, userID int64, messageID,
 func (s *Store) MarkTrackingRead(ctx context.Context, token string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE mail_tracking
-		SET is_read = TRUE, read_at = COALESCE(read_at, now()), updated_at = now()
+		SET is_read = TRUE, read_at = COALESCE(read_at, now()), updated_by = 0, updated_at = now()
 		WHERE token = $1 AND NOT is_deleted`, token)
 	return err
 }
@@ -98,6 +98,9 @@ func (s *Store) ListMailTracking(ctx context.Context, userID int64, messageID st
 
 // CountTrackingMails 返回当前用户追踪记录汇总统计。
 func (s *Store) CountTrackingMails(ctx context.Context, userID int64, f TrackingListFilter) (total, read, unread int64, err error) {
+	// Summary cards always describe the active search/importance scope, not the
+	// selected read/unread page filter.
+	f.Status = "all"
 	conds, args := trackingListWhere(userID, f)
 	where := ""
 	if len(conds) > 0 {

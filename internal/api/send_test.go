@@ -1,6 +1,33 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestTrackingRecipientsIncludeAllEnvelopeRecipients(t *testing.T) {
+	got := allRecipients([]string{"to@example.com"}, []string{"cc@example.com"}, []string{"bcc@example.com"})
+	want := []string{"to@example.com", "cc@example.com", "bcc@example.com"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d recipients, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("recipient %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAppendTrackingPixelKeepsRecipientTokensSeparate(t *testing.T) {
+	one := appendTrackingPixel("<p>hello</p>", "https://mail.example.com", "token-one")
+	two := appendTrackingPixel("<p>hello</p>", "https://mail.example.com", "token-two")
+	if !strings.Contains(one, "/track/token-one") || strings.Contains(one, "token-two") {
+		t.Fatalf("first body has incorrect tracking token: %s", one)
+	}
+	if !strings.Contains(two, "/track/token-two") || strings.Contains(two, "token-one") {
+		t.Fatalf("second body has incorrect tracking token: %s", two)
+	}
+}
 
 // TestReceiptHeaderNeverNil 回归:receiptHeader 必须始终返回可写 map。
 // 不请求已读回执时若返回 nil,发信流程往其中写入 Message-ID 会 panic,

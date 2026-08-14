@@ -304,6 +304,7 @@ export interface TrackingMail {
 export interface TrackingListResp {
   items: TrackingMail[];
   total: number;
+  list_total?: number;
   read_total: number;
   unread_total: number;
 }

@@ -129,6 +129,17 @@ func (r *Router) DeliverLocalOnly(ctx context.Context, from, rcpt string, data [
 
 // Deliver 处理一封收到的邮件:逐个收件人投递,成功后为本地发件人保存副本。
 func (r *Router) Deliver(ctx context.Context, msg *Message) error {
+	return r.deliver(ctx, msg, true)
+}
+
+// DeliverWithoutSent delivers a message without creating a Sent copy. Webmail
+// tracking uses it for recipient-specific bodies, then saves one clean copy
+// after every recipient has been accepted.
+func (r *Router) DeliverWithoutSent(ctx context.Context, msg *Message) error {
+	return r.deliver(ctx, msg, false)
+}
+
+func (r *Router) deliver(ctx context.Context, msg *Message, saveSent bool) error {
 	if err := r.scanMessage(ctx, msg.Data); err != nil {
 		return err
 	}
@@ -146,12 +157,14 @@ func (r *Router) Deliver(ctx context.Context, msg *Message) error {
 			return err
 		}
 	}
-	// 发件人也是本地用户时,在发件箱留底(有 Bcc 时用 SentData 保留密送头)
-	sentData := msg.Data
-	if len(msg.SentData) > 0 {
-		sentData = msg.SentData
+	if saveSent {
+		// 发件人也是本地用户时,在发件箱留底(有 Bcc 时用 SentData 保留密送头)
+		sentData := msg.Data
+		if len(msg.SentData) > 0 {
+			sentData = msg.SentData
+		}
+		r.saveToSent(ctx, msg.From, sentData)
 	}
-	r.saveToSent(ctx, msg.From, sentData)
 	return nil
 }
 
