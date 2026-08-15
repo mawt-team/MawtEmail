@@ -81,6 +81,9 @@ func (s *Server) adminRoutes() http.Handler {
 	// 站点品牌(标题/图标,客户端与管理端共用)
 	mux.HandleFunc("GET /api/v1/admin/settings/brand", s.requirePerm(auth.PermSystemRead, s.handleAdminGetBrand))
 	mux.HandleFunc("PUT /api/v1/admin/settings/brand", s.requirePerm(auth.PermSystemWrite, s.handleAdminPutBrand))
+	// 邮件发送重试(读 system.read,写 system.write)
+	mux.HandleFunc("GET /api/v1/admin/settings/outbox-retry", s.requirePerm(auth.PermSystemRead, s.handleAdminGetOutboxRetry))
+	mux.HandleFunc("PUT /api/v1/admin/settings/outbox-retry", s.requirePerm(auth.PermSystemWrite, s.handleAdminPutOutboxRetry))
 	mux.HandleFunc("GET /api/v1/admin/notify-events", s.requirePerm(auth.PermSystemRead, s.handleAdminNotifyEvents))
 	mux.HandleFunc("GET /api/v1/admin/notify-templates", s.requirePerm(auth.PermSystemRead, s.handleAdminGetNotifyTemplate))
 	mux.HandleFunc("PUT /api/v1/admin/notify-templates", s.requirePerm(auth.PermSystemWrite, s.handleAdminPutNotifyTemplate))
@@ -112,6 +115,10 @@ func (s *Server) adminRoutes() http.Handler {
 	mux.HandleFunc("GET /api/v1/admin/geoip/status", s.requirePerm(auth.PermSystemRead, s.handleAdminGeoIPStatus))
 	mux.HandleFunc("POST /api/v1/admin/geoip/upload", s.requirePerm(auth.PermSystemWrite, s.handleAdminGeoIPUpload))
 	mux.HandleFunc("POST /api/v1/admin/geoip/lookup", s.requirePerm(auth.PermSystemRead, s.handleAdminGeoIPLookup))
+	// GeoIP 数据库自动更新配置(读 system.read,写 system.write)
+	mux.HandleFunc("GET /api/v1/admin/geoip/update-settings", s.requirePerm(auth.PermSystemRead, s.handleAdminGetGeoIPUpdateSettings))
+	mux.HandleFunc("PUT /api/v1/admin/geoip/update-settings", s.requirePerm(auth.PermSystemWrite, s.handleAdminPutGeoIPUpdateSettings))
+	mux.HandleFunc("POST /api/v1/admin/geoip/update", s.requirePerm(auth.PermSystemWrite, s.handleAdminGeoIPUpdateNow))
 	return s.loadPerms(mux)
 }
 

@@ -5,7 +5,7 @@
 如果你发现安全漏洞,请**不要**公开 issue,而是通过以下方式私下报告:
 
 - 发送邮件至仓库维护者(见 GitHub 仓库主页的联系方式)
-- 或使用 GitHub 的 [Security Advisories](https://github.com/hice-top/mawtemail/security/advisories) 功能
+- 或使用 GitHub 的 [Security Advisories](https://github.com/mawt-dev/MawtEmail/security/advisories) 功能
 
 请包含:
 

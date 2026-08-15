@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"time"
@@ -185,9 +186,12 @@ func (s *Store) ListLoginAuditGlobal(ctx context.Context, page, size int) ([]Glo
 	out := []GlobalLoginAudit{} // 空结果返回空数组而非 null
 	for rows.Next() {
 		var a GlobalLoginAudit
-		if err := rows.Scan(&a.ID, &a.UserID, &a.IP, &a.UserAgent, &a.Success, &a.FailureReason, &a.CreatedAt, &a.Email); err != nil {
+		// user_id 对未知用户失败登录为 NULL,用可空类型扫描后转 0
+		var userID sql.NullInt64
+		if err := rows.Scan(&a.ID, &userID, &a.IP, &a.UserAgent, &a.Success, &a.FailureReason, &a.CreatedAt, &a.Email); err != nil {
 			return nil, 0, err
 		}
+		a.UserID = userID.Int64
 		out = append(out, a)
 	}
 	return out, total, rows.Err()

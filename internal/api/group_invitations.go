@@ -74,7 +74,19 @@ func (s *Server) handleCreateMailListInvitation(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusInternalServerError, "创建邀请失败")
 		return
 	}
-	url := strings.TrimRight(s.cfg.Server.PublicURL, "/") + "/group-invite/" + plain
+	// 邀请链接必须是完整绝对 URL:邮件客户端/外部浏览器才能直接打开。
+	// 优先取配置的 PublicURL(如 https://mail.mawt.cc);未配置时回退当前请求的 scheme+Host。
+	base := strings.TrimRight(s.cfg.Server.PublicURL, "/")
+	if base == "" {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		} else if proto := r.Header.Get("X-Forwarded-Proto"); proto == "https" {
+			scheme = "https" // 反代后 TLS 终止时按转发头识别
+		}
+		base = scheme + "://" + r.Host
+	}
+	url := base + "/group-invite/" + plain
 	if invitee != "" {
 		if target, _, targetErr := s.store.GetUserByEmail(r.Context(), invitee); targetErr == nil {
 			_ = s.store.CreateUserNotification(r.Context(), 0, target.ID, "group_invite", "邀请你加入邮件群", l.Name+"（"+l.Address+"）", "/group-invite/"+plain)

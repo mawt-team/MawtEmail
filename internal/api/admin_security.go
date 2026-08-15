@@ -8,6 +8,7 @@ import (
 )
 
 // handleAdminListAuditGlobal 分页返回全局登录审计(安全审计页流水)。
+// 带 IP 地理位置(GeoIP 已加载时),内网/私有地址标记为内网。
 func (s *Server) handleAdminListAuditGlobal(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
@@ -15,6 +16,13 @@ func (s *Server) handleAdminListAuditGlobal(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "查询登录审计失败")
 		return
+	}
+	if s.geoipDB != nil {
+		for i := range items {
+			if items[i].Location == "" {
+				items[i].Location = s.geoipDB.Lookup(items[i].IP)
+			}
+		}
 	}
 	writePaged(w, items, total)
 }

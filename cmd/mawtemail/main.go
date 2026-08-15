@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,6 +46,30 @@ import (
 	"github.com/mawt-dev/MawtEmail/internal/storage"
 	"github.com/mawt-dev/MawtEmail/internal/store"
 )
+
+// outboxRetryPolicyFromSettings 构建外发队列重试策略回调:每次扫描前读取管理端配置,
+// 使「系统设置-邮件发送重试」的修改无需重启即生效。无记录时使用默认值。
+func outboxRetryPolicyFromSettings(st *store.Store) func() queue.RetryPolicy {
+	return func() queue.RetryPolicy {
+		var c domain.OutboxRetrySettings
+		raw, ok, err := st.GetSetting(context.Background(), domain.SettingKeyOutboxRetry)
+		if err == nil && ok {
+			_ = json.Unmarshal(raw, &c)
+		}
+		// 未配置或数值非法时回落默认(30 分钟起指数退避,最多 6 次)
+		if c.MaxAttempts < 1 || c.MaxAttempts > 100 {
+			c.MaxAttempts = 6
+		}
+		if c.BaseIntervalMinutes < 1 || c.BaseIntervalMinutes > 1440 {
+			c.BaseIntervalMinutes = 30
+		}
+		return queue.RetryPolicy{
+			Enabled:      c.Enabled || (err != nil || !ok), // 从未配置过时默认开启重试
+			MaxAttempts:  c.MaxAttempts,
+			BaseInterval: time.Duration(c.BaseIntervalMinutes) * time.Minute,
+		}
+	}
+}
 
 // headerFromDomain 从邮件原文解析 RFC5322 From 头的域名(取第一个地址)。
 // 支持 "Name <a@b>" 与裸地址两种形式;解析失败返回空串。
@@ -160,6 +185,8 @@ func main() {
 
 	// 外发队列与投递路由
 	outbox := queue.New(st.Pool(), cfg.SMTP.Hostname, logger)
+	// 失败重试策略:读管理端配置(默认 30 分钟指数退避、最多 6 次;保存后实时生效)
+	outbox.SetRetryPolicy(outboxRetryPolicyFromSettings(st))
 	router := smtp.NewRouter(st, mailStorage, outbox, cfg.SMTP.Hostname, logger, bus)
 
 	// TLS 证书(STARTTLS / SMTPS 使用)
@@ -419,6 +446,16 @@ func main() {
 	// Web/API 服务(M3 起承载 REST API 与 Webmail)
 	apiSrv := api.New(cfg, st, mailStorage, router, logger, bus)
 	apiSrv.SetMetrics(reg)
+	// 重试设置保存后实时推送给外发队列(无需重启)
+	apiSrv.SetOutboxRetryApplier(func(c domain.OutboxRetrySettings) {
+		outbox.SetRetryPolicy(func() queue.RetryPolicy {
+			return queue.RetryPolicy{
+				Enabled:      c.Enabled,
+				MaxAttempts:  c.MaxAttempts,
+				BaseInterval: time.Duration(c.BaseIntervalMinutes) * time.Minute,
+			}
+		})
+	})
 	// 后台状态清理(登录限流器/像素限流器过期条目),随主 ctx 退出
 	apiSrv.StartJanitor(ctx)
 
@@ -435,6 +472,8 @@ func main() {
 			slog.Info("GeoIP 数据库文件不存在,地理位置查询不启用(可通过管理端上传)")
 		}
 	}
+	// GeoIP 定时自动更新(管理端开启后按间隔从镜像下载,每小时检查一次)
+	apiSrv.StartGeoIPUpdater(ctx)
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
 		Handler:           apiSrv,

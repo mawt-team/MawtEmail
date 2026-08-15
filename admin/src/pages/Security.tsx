@@ -7,7 +7,7 @@ import { useI18n } from "@/i18n";
 
 interface IPFailStat { ip: string; failures: number; accounts: number; last_at: string }
 interface LockedIP { ip: string; until: string }
-interface AuditItem { id: number; user_id: number; email: string; ip: string; user_agent: string; success: boolean; failure_reason: string; created_at: string }
+interface AuditItem { id: number; user_id: number; email: string; ip: string; location?: string; user_agent: string; success: boolean; failure_reason: string; created_at: string }
 interface ReviewAudit { id: number; admin_email: string; target_email: string; mail_id: number; action: string; reason: string; created_at: string }
 
 // 安全审计:失败登录 Top IP + 锁定 IP 管理 + 全局审计流水 + 邮件审查记录
@@ -137,7 +137,10 @@ export default function Security() {
             <Tr key={a.id}>
               <Td className="text-ink-500">{new Date(a.created_at).toLocaleString(locale, { hour12: false })}</Td>
               <Td>{a.email || `#${a.user_id || 0}`}</Td>
-              <Td className="font-mono">{a.ip || "-"}</Td>
+              <Td className="font-mono">
+                {a.location ? <span className="mr-1 text-ink-500">{a.location} ·</span> : null}
+                {a.ip || "-"}
+              </Td>
               <Td className={cn("font-medium", a.success ? "text-ink-300" : "text-danger")}>
                 {a.success ? t("users.audit_ok") : t("users.audit_fail")}
               </Td>

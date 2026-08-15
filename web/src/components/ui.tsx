@@ -301,7 +301,8 @@ export function Hint({ text }: { text: string }) {
 
 // ---- Avatar:首字母圆形头像;提供 src 时显示自定义图片(个人中心上传) ----
 // 一组克制的扁平实色(无渐变),按名称稳定取色(方案 G 唯一彩色例外)
-const AVATAR_COLORS = [
+// 导出供群头像 9 宫格合成(Contacts.tsx)复用,保证单人头像与群格子取色一致
+export const AVATAR_COLORS = [
   "#2563eb", "#0e7490", "#4d7c0f", "#b45309", "#be123c",
   "#6d28d9", "#0f766e", "#9d174d", "#1d4ed8", "#a16207",
 ];

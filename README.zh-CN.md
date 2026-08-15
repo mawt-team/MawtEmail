@@ -7,7 +7,6 @@
 <p>
   <a href="https://github.com/mawt-dev/MawtEmail/releases"><img src="https://img.shields.io/github/v/release/mawt-dev/MawtEmail?style=for-the-badge" alt="最新版本" /></a>
   <a href="https://github.com/mawt-dev/MawtEmail/releases"><img src="https://img.shields.io/github/downloads/mawt-dev/MawtEmail/total?style=for-the-badge" alt="下载量" /></a>
-  <a href="https://github.com/mawt-dev/MawtEmail/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mawt-dev/MawtEmail/ci.yml?style=for-the-badge" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue?style=for-the-badge" alt="许可证" /></a>
 </p>
 

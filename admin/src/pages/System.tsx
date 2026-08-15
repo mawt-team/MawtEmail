@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Database, ShieldCheck, RefreshCw, Server, Timer, Send, Gauge, Globe, Upload, CheckCircle2, AlertCircle, Search } from "lucide-react";
 import { api } from "@/api/client";
-import { Button, Card, PageHeader, Table, Td, Tr, cn, toast } from "@/components/ui";
+import { Button, Card, Input, PageHeader, Switch, Table, Td, Tr, cn, toast } from "@/components/ui";
+import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
 interface SystemStatus {
@@ -36,12 +37,27 @@ interface GeoIPStatus {
   path: string;
 }
 
+interface GeoIPUpdateSettings {
+  enabled: boolean;
+  interval_days: number;
+  url: string;
+  last_update_at: string;
+  last_result: string;
+}
+
 // 系统状态:版本/运行时长/监听端口/DB/病毒扫描/指标/队列/GeoIP(system.read)
 export default function System() {
   const { t } = useI18n();
+  // 写权限裁剪:自动更新配置/立即更新需 system.write(与后端校验一致)
+  const authUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.permissions);
+  const canWrite = authUser?.is_admin || perms.includes("system.write");
   const [st, setSt] = useState<SystemStatus | null>(null);
   const [geoip, setGeoip] = useState<GeoIPStatus | null>(null);
   const [uploading, setUploading] = useState(false);
+  // GeoIP 自动更新配置(定时下载 .mmdb/.xz 镜像)与立即更新状态
+  const [geoipCfg, setGeoipCfg] = useState<GeoIPUpdateSettings | null>(null);
+  const [updatingNow, setUpdatingNow] = useState(false);
   // GeoIP 查询验证(排查"上传后不显示地理位置"):输入 IP 直接查询
   const [lookupIP, setLookupIP] = useState("");
   const [lookupRes, setLookupRes] = useState<{ ip: string; location: string } | null>(null);
@@ -59,6 +75,10 @@ export default function System() {
       /* GeoIP 状态加载失败保持上次数据 */
     }
   }
+  // 自动更新配置独立加载一次(不随 15s 轮询刷新,避免覆盖编辑中的输入)
+  useEffect(() => {
+    api.get<GeoIPUpdateSettings>("/admin/geoip/update-settings").then(setGeoipCfg).catch(() => { /* 无权限/失败保持未配置 */ });
+  }, []);
   useEffect(() => { load(); const timer = setInterval(load, 15000); return () => clearInterval(timer); }, []);
 
   async function handleGeoIPUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -79,6 +99,36 @@ export default function System() {
       toast(err instanceof Error ? err.message : t("common.request_failed"));
     } finally {
       setUploading(false);
+    }
+  }
+
+  // GeoIP 自动更新配置:开关即时保存;间隔/URL 统一保存(后端规范化后回填实际生效值)
+  async function saveGeoIPCfg(next: GeoIPUpdateSettings) {
+    const prev = geoipCfg;
+    setGeoipCfg(next);
+    try {
+      const saved = await api.put<GeoIPUpdateSettings>("/admin/geoip/update-settings", next);
+      setGeoipCfg(saved);
+      toast(t("system.geoip_auto_saved"));
+    } catch (e) {
+      setGeoipCfg(prev); // 失败回滚,保持 UI 与后端一致
+      toast(e instanceof Error ? e.message : t("common.save_failed"));
+    }
+  }
+
+  // 立即更新:在线下载最新 mmdb(耗时约 1~2 分钟),成功后刷新状态与配置回填
+  async function updateNow() {
+    if (!geoipCfg) return;
+    setUpdatingNow(true);
+    try {
+      const r = await api.post<GeoIPUpdateSettings>("/admin/geoip/update", { url: geoipCfg.url });
+      setGeoipCfg(r);
+      toast(t("system.geoip_auto_success"));
+      void load(); // 刷新数据库状态(版本日期等)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("common.request_failed"));
+    } finally {
+      setUpdatingNow(false);
     }
   }
 
@@ -235,6 +285,69 @@ export default function System() {
                   onChange={(e) => void handleGeoIPUpload(e)}
                 />
               </label>
+            </div>
+            {/* 自动更新:定时从镜像下载最新 mmdb(支持 .xz 压缩包),也可手动立即更新 */}
+            <div className="mt-4 space-y-3 border-t border-ink-700 pt-3">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium text-ink-100">{t("system.geoip_auto_title")}</div>
+                  <div className="mt-0.5 text-xs text-ink-400">{t("system.geoip_auto_desc")}</div>
+                </div>
+                <Switch
+                  checked={geoipCfg?.enabled ?? false}
+                  disabled={!geoipCfg || !canWrite}
+                  onChange={(v) => geoipCfg && void saveGeoIPCfg({ ...geoipCfg, enabled: v })}
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs font-medium text-ink-300">{t("system.geoip_auto_interval")}</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={365}
+                    className="mt-1.5"
+                    value={geoipCfg?.interval_days ?? 30}
+                    disabled={!geoipCfg}
+                    onChange={(e) => geoipCfg && setGeoipCfg({ ...geoipCfg, interval_days: Number(e.target.value) || 0 })}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-ink-300">{t("system.geoip_auto_url")}</label>
+                  <Input
+                    className="mt-1.5 font-mono"
+                    placeholder={t("system.geoip_auto_url_ph")}
+                    value={geoipCfg?.url ?? ""}
+                    disabled={!geoipCfg}
+                    onChange={(e) => geoipCfg && setGeoipCfg({ ...geoipCfg, url: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-400">
+                <span>
+                  {t("system.geoip_auto_last")}:{" "}
+                  <span className="text-ink-200">
+                    {geoipCfg?.last_update_at ? new Date(geoipCfg.last_update_at).toLocaleString() : t("system.geoip_auto_last_never")}
+                  </span>
+                </span>
+                {geoipCfg?.last_result && (
+                  <span className="max-w-72 truncate">
+                    {t("system.geoip_auto_result")}: <span className="text-ink-200">{geoipCfg.last_result}</span>
+                  </span>
+                )}
+                {canWrite && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto"
+                    disabled={updatingNow || !geoipCfg}
+                    onClick={() => void updateNow()}
+                  >
+                    <RefreshCw className={cn("size-3.5", updatingNow && "animate-spin")} />
+                    {updatingNow ? t("system.geoip_auto_updating") : t("system.geoip_auto_update")}
+                  </Button>
+                )}
+              </div>
             </div>
             {/* IP 查询验证:上传后输入公网 IP 直接验证数据库是否生效 */}
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink-700 pt-3">

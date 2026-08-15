@@ -37,10 +37,10 @@ npx cap sync android
 cd android; .\gradlew assembleRelease
 ```
 
-## CI 自动构建
+## 发布构建
 
-`release.yml` 在推送 `v*` tag 时自动构建:
-`MawtEmail-android.apk`(release,debug 签名)并上传到 GitHub Releases。
+手动打发布包并上传 GitHub Releases(仓库已不启用 Actions 自动构建):
+`MawtEmail-android.apk`(release,debug 签名)。
 
 正式上架应用商店前,把 `mobile/android/app` 里的 `signingConfig` 换成自己的 keystore 即可。
 

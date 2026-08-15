@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings, type MailListMessage, type MailListMessagesResponse } from "@/api/client";
 import { apiBase } from "@/lib/server";
-import { Button, Input, Textarea, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
+import { Button, Input, Textarea, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch, AVATAR_COLORS } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 
@@ -137,6 +137,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [chatSending, setChatSending] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const chatFileRef = useRef<HTMLInputElement>(null);
+  const nearBottomRef = useRef(true); // 聊天区是否贴近底部(新消息轮询到达时是否自动滚动)
 
   const userEmail = useAuthStore.getState().user?.email || "";
   const meId = useAuthStore.getState().user?.id ?? 0;
@@ -445,6 +446,28 @@ export default function Contacts({ onCompose, onOpenMail }: {
     } catch (e) { fail(e); }
   }
 
+  // 群聊消息定时刷新:选中群时每 30s 增量拉取最新消息(搜索结果弹窗打开时暂停,避免覆盖搜索视图)
+  useEffect(() => {
+    if (selListId === null || chatSearchOpen) return;
+    const timer = setInterval(() => {
+      api.get<MailListMessagesResponse>(`/mail-lists/${selListId}/messages`)
+        .then((r) => {
+          const items = r?.items ?? [];
+          setChatMails((prev) => {
+            // 无新消息(数量与最后一条均一致)时保持原引用,避免触发自动滚动与重渲染
+            if (prev.length === items.length) {
+              const a = prev[prev.length - 1];
+              const b = items[items.length - 1];
+              if (a?.id === b?.id && a?.date === b?.date) return prev;
+            }
+            return items;
+          });
+        })
+        .catch(() => { /* 网络抖动静默,下一轮重试 */ });
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [selListId, chatSearchOpen]);
+
   useEffect(() => {
     (async () => {
       const gs = await loadGroups();
@@ -462,8 +485,9 @@ export default function Contacts({ onCompose, onOpenMail }: {
     }
   }, [items, selId, selListId]);
 
+  // 新消息自动滚动到底部:仅在聊天区贴近底部时生效(向上翻阅历史时不被轮询新消息拉走)
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ block: "end" });
+    if (nearBottomRef.current) chatEndRef.current?.scrollIntoView({ block: "end" });
   }, [chatMails, selListId]);
 
   useEffect(() => {
@@ -751,7 +775,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                       <button key={l.id} onClick={() => void openListDetail(l)}
                         className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
                           selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
-                        <GroupAvatar members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
+                        <GroupAvatar listId={l.id} members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
                         <span className="flex-1 truncate text-left">{l.note || l.nickname || l.name || l.address}</span>
                         {l.pinned && <Pin className="size-3 shrink-0 text-accent-400" />}
                         {l.mute && <BellOff className="size-3 shrink-0 text-ink-500" />}
@@ -779,7 +803,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
                             <button key={l.id} onClick={() => void openListDetail(l)}
                               className={cn("ml-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
                                 selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
-                              <GroupAvatar members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
+                              <GroupAvatar listId={l.id} members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
                               <span className="flex-1 truncate text-left">{l.note || l.nickname || l.name || l.address}</span>
                               {l.pinned && <Pin className="size-3 shrink-0 text-accent-400" />}
                               {l.mute && <BellOff className="size-3 shrink-0 text-ink-500" />}
@@ -875,7 +899,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
 
         {selList ? (
           <div className="relative flex min-h-0 flex-1 flex-col bg-ink-950">
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div onScroll={(e) => { const el = e.currentTarget; nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
               {listBusy ? (
                 <div className="flex h-full items-center justify-center text-xs text-ink-500">{t("common.loading")}</div>
               ) : (() => {
@@ -1099,7 +1123,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
           </div>
           {/* 群头像 + 名称/地址 + 角色徽标 */}
           <div className="flex flex-col items-center gap-2 py-5">
-            <GroupAvatar members={listMembers} name={selList.name || selList.address} size={56} />
+            <GroupAvatar listId={selList.id} members={listMembers} name={selList.name || selList.address} size={56} />
             <div className="text-[16px] font-semibold text-ink-100">{selList.note || selList.nickname || selList.name || selList.address}</div>
             <div className="text-xs text-ink-400">{selList.address}</div>
             <div className="flex items-center gap-1.5">
@@ -1239,7 +1263,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setChatSearchOpen(false)}>
           <div role="dialog" aria-modal="true" aria-label={t("contacts.search_history")} className="flex h-[min(680px,86vh)] w-[min(760px,94vw)] flex-col overflow-hidden rounded-lg border border-ink-700 bg-ink-900" onClick={(e) => e.stopPropagation()}>
             <div className="flex h-12 shrink-0 items-center gap-3 border-b border-ink-700 px-4">
-              <GroupAvatar members={listMembers} name={selList.name || selList.address} size={28} />
+              <GroupAvatar listId={selList.id} members={listMembers} name={selList.name || selList.address} size={28} />
               <div className="min-w-0 flex-1 truncate text-sm font-medium text-ink-100">{t("contacts.search_history")} · {selList.note || selList.name || selList.address}</div>
               <button onClick={() => setChatSearchOpen(false)} title={t("common.close")} className="rounded-lg p-1.5 text-ink-400 hover:bg-ink-800 hover:text-ink-100 cursor-pointer"><X className="size-4" /></button>
             </div>
@@ -1762,8 +1786,129 @@ function renderLinkedText(text: string, mine: boolean) {
   ) : part);
 }
 
-function GroupAvatar({ members, name, size }: { members: MailListMember[]; name: string; size: number }) {
+// ---- 群头像:canvas 预合成 9 宫格图片,按成员签名缓存到 localStorage ----
+// 成员变化(进群/退群/换头像)时签名变化自动重新生成;不用等主页实时计算,单头像→宫格过渡不突兀
+const GROUP_AVATAR_KEY = "mawt.group-avatar.v1";
+const GROUP_AVATAR_CANVAS = 108; // 合成画布固定尺寸,显示时由 CSS 缩放(小尺寸也清晰)
+
+function avatarColorFor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % AVATAR_COLORS.length;
+  return AVATAR_COLORS[h];
+}
+
+function groupSig(members: MailListMember[]): string {
+  return members.slice(0, 9).map((m) => `${m.id}:${m.avatar ?? ""}:${m.nickname || m.address}`).join("|");
+}
+
+function readGroupAvatarCache(listId: number, sig: string): string | null {
+  try {
+    const raw = localStorage.getItem(`${GROUP_AVATAR_KEY}:${listId}`);
+    if (!raw) return null;
+    const rec = JSON.parse(raw) as { sig: string; data: string };
+    return rec.sig === sig ? rec.data : null;
+  } catch { return null; }
+}
+
+function writeGroupAvatarCache(listId: number, sig: string, data: string) {
+  try { localStorage.setItem(`${GROUP_AVATAR_KEY}:${listId}`, JSON.stringify({ sig, data })); } catch { /* 容量不足静默,下次直接合成 */ }
+}
+
+// 异步加载成员头像(2s 超时兜底,失败返回 null 走首字母色块)
+function loadAvatar(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new window.Image(); // 注意:Image 已被 lucide 图标遮蔽,须用 window.Image
+    const timer = setTimeout(() => { img.onload = null; img.onerror = null; resolve(null); }, 2000);
+    img.onload = () => { clearTimeout(timer); resolve(img); };
+    img.onerror = () => { clearTimeout(timer); resolve(null); };
+    img.src = url;
+  });
+}
+
+async function buildGroupAvatar(members: MailListMember[], name: string): Promise<string> {
   const shown = members.slice(0, 9);
+  const size = GROUP_AVATAR_CANVAS;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = "#202020"; // 固定暗色底(与暗色主题 bg-ink-800 一致)
+  ctx.fillRect(0, 0, size, size);
+  if (shown.length === 0) {
+    // 无成员:群名首字母色块(与单人头像取色一致)
+    ctx.fillStyle = avatarColorFor(name);
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `600 ${Math.floor(size * 0.42)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText((name || "?").charAt(0).toUpperCase(), size / 2, size / 2 + 1);
+    return canvas.toDataURL("image/png");
+  }
+  const cols = shown.length === 1 ? 1 : shown.length <= 4 ? 2 : 3;
+  const pad = Math.max(3, Math.floor(size * 0.03));
+  const gap = Math.max(1, Math.floor(size * 0.015));
+  const cell = Math.floor((size - pad * 2 - gap * (cols - 1)) / cols);
+  const imgs = await Promise.all(shown.map((m) => (m.avatar ? loadAvatar(m.avatar) : Promise.resolve(null))));
+  for (let i = 0; i < shown.length; i++) {
+    const m = shown[i];
+    const cx = pad + (i % cols) * (cell + gap);
+    const cy = pad + Math.floor(i / cols) * (cell + gap);
+    const r = Math.max(2, Math.floor(cell * 0.12)); // 圆角裁切,与 ui.Avatar 视觉一致
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx + r, cy);
+    ctx.arcTo(cx + cell, cy, cx + cell, cy + cell, r);
+    ctx.arcTo(cx + cell, cy + cell, cx, cy + cell, r);
+    ctx.arcTo(cx, cy + cell, cx, cy + cell - r, r);
+    ctx.arcTo(cx, cy, cx + r, cy, r);
+    ctx.closePath();
+    ctx.clip();
+    const img = imgs[i];
+    if (img) {
+      ctx.drawImage(img, cx, cy, cell, cell);
+    } else {
+      ctx.fillStyle = avatarColorFor(m.nickname || m.address);
+      ctx.fillRect(cx, cy, cell, cell);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `600 ${Math.floor(cell * 0.42)}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText((m.nickname || m.address || "?").charAt(0).toUpperCase(), cx + cell / 2, cy + cell / 2 + 1);
+    }
+    ctx.restore();
+  }
+  return canvas.toDataURL("image/png");
+}
+
+function GroupAvatar({ members, name, size, listId }: { members: MailListMember[]; name: string; size: number; listId?: number }) {
+  const shown = useMemo(() => members.slice(0, 9), [members]);
+  const sig = useMemo(() => groupSig(shown), [shown]);
+  // 首次渲染直接读缓存,命中则无闪烁;listId 缺省(未选中场景)不缓存
+  const [dataUrl, setDataUrl] = useState<string | null>(() =>
+    listId != null ? readGroupAvatarCache(listId, sig) : null,
+  );
+  useEffect(() => {
+    if (listId == null) return;
+    const cached = readGroupAvatarCache(listId, sig);
+    if (cached) { setDataUrl(cached); return; }
+    let cancelled = false;
+    buildGroupAvatar(shown, name).then((url) => {
+      if (cancelled || !url) return;
+      setDataUrl(url);
+      writeGroupAvatarCache(listId, sig, url);
+    });
+    return () => { cancelled = true; };
+  }, [listId, sig, name, shown]);
+  if (dataUrl) {
+    return (
+      <img src={dataUrl} alt={name} data-testid="group-avatar-grid"
+        className="shrink-0 rounded-lg object-cover"
+        style={{ width: size, height: size }} />
+    );
+  }
+  // 首帧兜底:缓存未命中且图片未合成完成前,仍用实时 grid 渲染(短暂过渡,不空白)
   if (shown.length === 0) return <Avatar name={name} size={size} />;
   const columns = shown.length === 1 ? "grid-cols-1" : shown.length <= 4 ? "grid-cols-2" : "grid-cols-3";
   const gap = size >= 40 ? 2 : 1;

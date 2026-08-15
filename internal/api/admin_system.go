@@ -11,7 +11,7 @@ import (
 // Version 是服务版本号(客户端「关于我们」与管理端系统状态页展示)。
 // 构建脚本通过 -ldflags "-X github.com/mawt-dev/MawtEmail/internal/api.Version=<ver>" 注入;
 // 未注入时为开发默认值。
-var Version = "0.0.25"
+var Version = "0.0.26"
 
 // handlePublicVersion 返回公开版本信息(客户端「关于我们」页展示,无需认证)。
 func (s *Server) handlePublicVersion(w http.ResponseWriter, _ *http.Request) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { UserPlus, ShieldCheck, ShieldAlert, Globe, ImagePlus, Trash2 } from "lucide-react";
+import { UserPlus, ShieldCheck, ShieldAlert, Send, Globe, ImagePlus, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { Button, Card, Input, PageHeader, Switch, toast } from "@/components/ui";
@@ -31,6 +31,12 @@ interface BrandSettings {
   logo_data_url: string;
 }
 
+interface OutboxRetrySettings {
+  enabled: boolean;
+  max_attempts: number;
+  base_interval_minutes: number;
+}
+
 // Settings:注册设置(控制用户注册和验证) + 人机验证(登录/注册分别开关)。
 // 配额为账户级能力(创建用户/用户详情按账户设置),概览页提供配额统计,不再展示全局默认值。
 export default function Settings() {
@@ -42,8 +48,9 @@ export default function Settings() {
   const [reg, setReg] = useState<RegistrationSettings | null>(null);
   const [cap, setCap] = useState<CaptchaSettings | null>(null);
   const [whitelist, setWhitelist] = useState("");
-  // 登录爆破限制与站点品牌
+  // 登录爆破限制、外发重试策略与站点品牌
   const [limit, setLimit] = useState<LoginLimitSettings | null>(null);
+  const [retry, setRetry] = useState<OutboxRetrySettings | null>(null);
   const [brand, setBrand] = useState<BrandSettings | null>(null);
   const logoRef = useRef<HTMLInputElement>(null);
 
@@ -57,6 +64,7 @@ export default function Settings() {
     });
     api.get<CaptchaSettings>("/admin/settings/captcha").then(setCap).catch(() => toast(t("common.request_failed")));
     api.get<LoginLimitSettings>("/admin/settings/login-limit").then(setLimit).catch(() => toast(t("common.request_failed")));
+    api.get<OutboxRetrySettings>("/admin/settings/outbox-retry").then(setRetry).catch(() => toast(t("common.request_failed")));
     api.get<BrandSettings>("/admin/settings/brand").then(setBrand).catch(() => toast(t("common.request_failed")));
   }, []);
 
@@ -100,6 +108,20 @@ export default function Settings() {
       toast(t("common.saved"));
     } catch (e) {
       setLimit(prev); // 失败回滚,保持 UI 与后端一致
+      toast(e instanceof Error ? e.message : t("common.save_failed"));
+    }
+  }
+
+  // 外发重试策略:开关即时保存;数值参数统一保存(后端规范化后回填实际生效值,实时生效于外发队列)
+  async function saveRetry(next: OutboxRetrySettings) {
+    const prev = retry;
+    setRetry(next);
+    try {
+      const saved = await api.put<OutboxRetrySettings>("/admin/settings/outbox-retry", next);
+      setRetry(saved);
+      toast(t("common.saved"));
+    } catch (e) {
+      setRetry(prev); // 失败回滚,保持 UI 与后端一致
       toast(e instanceof Error ? e.message : t("common.save_failed"));
     }
   }
@@ -311,6 +333,64 @@ export default function Settings() {
           <div className="mt-4 flex justify-end border-t border-ink-700 pt-4">
             {canWrite && (
               <Button size="sm" disabled={!limit} onClick={() => limit && void saveLimit(limit)}>
+                {t("common.save")}
+              </Button>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      {/* 邮件发送重试:外发队列失败后的指数退避重试策略(服务器网络不稳定时可调大间隔与次数) */}
+      <section className="pt-2">
+        <h2 className="flex items-center gap-2 text-lg font-bold text-ink-100">
+          <Send className="size-5" /> {t("settings.retry_title")}
+        </h2>
+        <p className="mt-1 text-xs text-ink-400">{t("settings.retry_desc")}</p>
+      </section>
+
+      <Card className="divide-y divide-ink-700 !p-0">
+        <div className="flex items-center justify-between p-5">
+          <div>
+            <div className="text-sm font-medium text-ink-100">{t("settings.retry_enabled")}</div>
+            <div className="mt-0.5 text-xs text-ink-400">{t("settings.retry_enabled_desc")}</div>
+          </div>
+          <Switch
+            checked={retry?.enabled ?? true}
+            disabled={!retry || !canWrite}
+            onChange={(v) => retry && void saveRetry({ ...retry, enabled: v })}
+          />
+        </div>
+        <div className="p-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-medium text-ink-300">{t("settings.retry_max")}</label>
+              <Input
+                type="number"
+                min={1}
+                max={100}
+                className="mt-1.5"
+                value={retry?.max_attempts ?? 6}
+                disabled={!retry}
+                onChange={(e) => retry && setRetry({ ...retry, max_attempts: Number(e.target.value) || 0 })}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300">{t("settings.retry_interval")}</label>
+              <Input
+                type="number"
+                min={1}
+                max={1440}
+                className="mt-1.5"
+                value={retry?.base_interval_minutes ?? 30}
+                disabled={!retry}
+                onChange={(e) => retry && setRetry({ ...retry, base_interval_minutes: Number(e.target.value) || 0 })}
+              />
+            </div>
+          </div>
+          <p className="mt-3 text-[11px] text-ink-500">{t("settings.retry_hint")}</p>
+          <div className="mt-4 flex justify-end border-t border-ink-700 pt-4">
+            {canWrite && (
+              <Button size="sm" disabled={!retry} onClick={() => retry && void saveRetry(retry)}>
                 {t("common.save")}
               </Button>
             )}

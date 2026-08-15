@@ -8,6 +8,8 @@ const (
 	SettingKeyCaptcha      = "captcha"
 	SettingKeyLoginLimit   = "login_limit" // 登录爆破保护(登录/忘记密码/登录验证码等按 IP 限流)
 	SettingKeyBrand        = "brand"       // 站点品牌(标题/图标,客户端与管理端共用)
+	SettingKeyOutboxRetry  = "outbox_retry" // 外发队列失败重试(管理端可配置最大次数与退避间隔)
+	SettingKeyGeoIPUpdate  = "geoip_update" // GeoIP 数据库自动更新(定时从镜像下载 GeoLite2-City.mmdb)
 )
 
 // RegistrationSettings 控制用户注册和验证。
@@ -41,6 +43,25 @@ type LoginLimitSettings struct {
 type BrandSettings struct {
 	SiteName    string `json:"site_name"`     // 站点标题/品牌名(空表示使用默认 MawtEmail)
 	LogoDataURL string `json:"logo_data_url"` // 站点图标 data URL(空表示无自定义图标)
+}
+
+// OutboxRetrySettings 外发队列失败重试(管理端「系统设置」页,存 system_settings 表)。
+// 投递失败后按 base_interval × 2^attempts 指数退避重试,达到 max_attempts 后标记失败并退信。
+// 零值字段表示使用默认值(与 queue 包默认常量一致)。
+type OutboxRetrySettings struct {
+	Enabled            bool `json:"enabled"`             // 总开关:关闭后投递失败立即标记失败并退信,不再重试
+	MaxAttempts        int  `json:"max_attempts"`        // 最大尝试次数(默认 6)
+	BaseIntervalMinutes int `json:"base_interval_minutes"` // 首次重试间隔分钟数(默认 30)
+}
+
+// GeoIPUpdateSettings GeoIP 数据库自动更新(管理端「系统」页,存 system_settings 表)。
+// 定时任务按 IntervalDays 间隔从 URL 下载 GeoLite2-City.mmdb(.mmdb 或 .xz 均可)。
+type GeoIPUpdateSettings struct {
+	Enabled       bool   `json:"enabled"`       // 定时更新总开关
+	IntervalDays  int    `json:"interval_days"`  // 更新间隔天数(默认 30)
+	URL           string `json:"url"`           // 数据库下载地址(支持 .mmdb 直链与 .xz 压缩包)
+	LastUpdateAt  string `json:"last_update_at"` // 上次成功更新时间(RFC3339,空=从未更新)
+	LastResult    string `json:"last_result"`    // 上次更新结果描述(成功日期或失败原因)
 }
 
 // NotifyTemplate 通知邮件模板(按事件×语言自定义主题与 HTML 内容)。

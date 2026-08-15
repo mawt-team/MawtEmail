@@ -17,6 +17,7 @@ import (
 
 	"github.com/mawt-dev/MawtEmail/internal/auth"
 	"github.com/mawt-dev/MawtEmail/internal/config"
+	"github.com/mawt-dev/MawtEmail/internal/domain"
 	"github.com/mawt-dev/MawtEmail/internal/events"
 	"github.com/mawt-dev/MawtEmail/internal/geoip"
 	"github.com/mawt-dev/MawtEmail/internal/metrics"
@@ -47,6 +48,9 @@ type Server struct {
 	startTime      time.Time     // 进程启动时间(系统状态页运行时长)
 	unlockMu       sync.Mutex
 	unlockGrants   map[string]time.Time // access-session unlock grants
+
+	// applyOutboxRetry 非空时,重试设置保存后调用(由 main 注入队列策略回调,实时生效)。
+	applyOutboxRetryFn func(domain.OutboxRetrySettings)
 }
 
 // New 创建 API 服务。bus 可为 nil(禁用实时通知)。
@@ -79,6 +83,18 @@ func New(cfg *config.Config, st *store.Store, s *storage.Storage, r *smtp.Router
 	// 应用管理端已保存的登录爆破保护参数(重启后保持生效;无记录时保持默认)
 	srv.applyLoginLimit(srv.loginLimitSettings(context.Background()))
 	return srv
+}
+
+// SetOutboxRetryApplier 注入外发队列重试策略应用回调(保存设置后实时生效,无需重启)。
+func (s *Server) SetOutboxRetryApplier(fn func(domain.OutboxRetrySettings)) {
+	s.applyOutboxRetryFn = fn
+}
+
+// applyOutboxRetry 把规范化后的重试设置推送给外发队列(未注入回调时忽略)。
+func (s *Server) applyOutboxRetry(c domain.OutboxRetrySettings) {
+	if s.applyOutboxRetryFn != nil {
+		s.applyOutboxRetryFn(c)
+	}
 }
 
 // SetMetrics 注入指标注册表(非空且配置开启时暴露 /metrics)。

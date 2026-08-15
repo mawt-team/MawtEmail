@@ -18,13 +18,35 @@ import (
 )
 
 const (
-	// retryBaseSeconds 首次重试间隔(30 分钟),之后在 SQL 中按 2^attempts 指数退避。
+	// retryBaseSeconds 默认首次重试间隔(30 分钟),之后在 SQL 中按 2^attempts 指数退避;
+	// 管理端可通过 SetRetryPolicy 覆盖(见 RetryPolicy)。
 	retryBaseSeconds = 1800
+	// defaultMaxAttempts 默认最大尝试次数(与 outbox.max_attempts 列默认值一致)。
+	defaultMaxAttempts = 6
 	// flushInterval Worker 扫描间隔。
 	flushInterval = 30 * time.Second
 	// batchSize 单轮最多处理条数。
 	batchSize = 50
 )
+
+// RetryPolicy 是外发队列的失败重试策略(管理端「系统设置」可动态调整,无需重启)。
+type RetryPolicy struct {
+	// Enabled 为 false 时投递失败立即标记失败并退信,不做重试。
+	Enabled bool
+	// MaxAttempts 最大尝试次数(含首次),达到后标记失败并退信。
+	MaxAttempts int
+	// BaseInterval 首次重试间隔,之后按 2^attempts 指数退避。
+	BaseInterval time.Duration
+}
+
+// defaultPolicy 返回默认重试策略(与历史行为一致:30 分钟起指数退避,最多 6 次)。
+func defaultPolicy() RetryPolicy {
+	return RetryPolicy{
+		Enabled:      true,
+		MaxAttempts:  defaultMaxAttempts,
+		BaseInterval: retryBaseSeconds * time.Second,
+	}
+}
 
 // Queue 是外发邮件队列。
 type Queue struct {
@@ -32,6 +54,8 @@ type Queue struct {
 	hostname string
 	logger   *slog.Logger
 
+	// retryPolicy 非空时,每次扫描/投递前回调读取当前重试策略(管理端配置,实时生效)。
+	retryPolicy func() RetryPolicy
 	// signer 非空时,投递前对邮件做 DKIM 签名。
 	signer func(data []byte) ([]byte, error)
 	// bounce 非空时,重试次数达上限后向发件人投递退信。
@@ -46,6 +70,21 @@ type Queue struct {
 // New 创建队列。
 func New(pool *pgxpool.Pool, hostname string, logger *slog.Logger) *Queue {
 	return &Queue{pool: pool, hostname: hostname, logger: logger}
+}
+
+// SetRetryPolicy 设置失败重试策略回调(管理端配置变更后实时生效;nil 时使用默认策略)。
+func (q *Queue) SetRetryPolicy(fn func() RetryPolicy) {
+	q.retryPolicy = fn
+}
+
+// policy 返回当前重试策略(未配置回调时用默认值)。
+func (q *Queue) policy() RetryPolicy {
+	if q.retryPolicy != nil {
+		if p := q.retryPolicy(); p.MaxAttempts > 0 && p.BaseInterval > 0 {
+			return p
+		}
+	}
+	return defaultPolicy()
 }
 
 // SetSigner 设置投递前的 DKIM 签名回调(可为 nil 关闭签名)。
@@ -122,11 +161,11 @@ func (q *Queue) flush(ctx context.Context) error {
 	rows, err := q.pool.Query(ctx, `
 		SELECT id, from_address, rcpt_address, data, attempts
 		FROM outbox
-		WHERE delivered_at IS NULL AND status = 'pending' AND attempts < max_attempts
+		WHERE delivered_at IS NULL AND status = 'pending' AND attempts < $2
 		  AND next_attempt_at <= now()
 		  AND (send_at IS NULL OR send_at <= now())
 		ORDER BY next_attempt_at
-		LIMIT $1`, batchSize)
+		LIMIT $1`, batchSize, q.policy().MaxAttempts)
 	if err != nil {
 		return err
 	}
@@ -192,8 +231,19 @@ func (q *Queue) process(ctx context.Context, id int64, from, rcpt string, data [
 		return
 	}
 
-	// 指数退避:30min × 2^attempts(30min, 1h, 2h, 4h, 8h, 16h...)
+	// 投递失败:按策略决定重试或立即失败(指数退避:base × 2^attempts)
 	q.logger.Warn("外发失败", "rcpt", rcpt, "error", sendErr)
+	policy := q.policy()
+	if !policy.Enabled {
+		// 重试开关关闭:立即标记失败并退信(不保留待重试任务)
+		if _, err := q.pool.Exec(ctx,
+			`UPDATE outbox SET status = 'failed', last_error = $2, updated_by = 0, updated_at = now() WHERE id = $1`,
+			id, truncate(sendErr.Error(), 500)); err != nil {
+			q.logger.Warn("标记队列任务失败", "id", id, "error", err)
+		}
+		q.maybeBounce(ctx, id, from, rcpt, policy, sendErr)
+		return
+	}
 	_, _ = q.pool.Exec(ctx, `
 		UPDATE outbox
 		SET attempts = attempts + 1,
@@ -202,24 +252,31 @@ func (q *Queue) process(ctx context.Context, id int64, from, rcpt string, data [
 		    updated_by = 0,
 		    updated_at = now()
 		WHERE id = $1`,
-		id, retryBaseSeconds, truncate(sendErr.Error(), 500))
+		id, int64(policy.BaseInterval/time.Second), truncate(sendErr.Error(), 500))
 
 	// 重试次数达上限:生成退信给发件人(异步,失败不阻塞队列)
-	if q.bounce != nil {
-		var attempts, max int
-		if sErr := q.pool.QueryRow(ctx,
-			`SELECT attempts, max_attempts FROM outbox WHERE id = $1`, id).Scan(&attempts, &max); sErr == nil && attempts >= max {
-			ndr := q.buildBounce(id, from, rcpt, max, sendErr)
-			if bErr := q.bounce(ctx, from, ndr); bErr != nil {
-				q.logger.Warn("退信投递失败", "from", from, "error", bErr)
-			} else {
-				q.logger.Info("已生成退信", "from", from, "rcpt", rcpt)
-			}
-			if _, err := q.pool.Exec(ctx,
-				`UPDATE outbox SET status = 'failed', updated_by = 0, updated_at = now() WHERE id = $1`, id); err != nil {
-				q.logger.Warn("标记队列任务失败", "id", id, "error", err)
-			}
-		}
+	q.maybeBounce(ctx, id, from, rcpt, policy, sendErr)
+}
+
+// maybeBounce 尝试次数达上限时生成退信并标记任务失败(重试关闭时同样触发)。
+func (q *Queue) maybeBounce(ctx context.Context, id int64, from, rcpt string, policy RetryPolicy, sendErr error) {
+	if q.bounce == nil {
+		return
+	}
+	var attempts int
+	if sErr := q.pool.QueryRow(ctx,
+		`SELECT attempts FROM outbox WHERE id = $1`, id).Scan(&attempts); sErr != nil || attempts < policy.MaxAttempts {
+		return
+	}
+	ndr := q.buildBounce(id, from, rcpt, policy.MaxAttempts, sendErr)
+	if bErr := q.bounce(ctx, from, ndr); bErr != nil {
+		q.logger.Warn("退信投递失败", "from", from, "error", bErr)
+	} else {
+		q.logger.Info("已生成退信", "from", from, "rcpt", rcpt)
+	}
+	if _, err := q.pool.Exec(ctx,
+		`UPDATE outbox SET status = 'failed', updated_by = 0, updated_at = now() WHERE id = $1`, id); err != nil {
+		q.logger.Warn("标记队列任务失败", "id", id, "error", err)
 	}
 }
 
