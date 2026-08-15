@@ -1,6 +1,7 @@
 import { useAuthStore } from "@/store/auth";
 import { t } from "@/i18n";
 import { getDeviceID } from "@/lib/device";
+import { apiBase } from "@/lib/server";
 
 // REST 客户端:自动附加 JWT,401 时用刷新令牌换新令牌并重试一次。
 export class ApiError extends Error {
@@ -20,7 +21,7 @@ async function rawRequest(path: string, init: RequestInit): Promise<Response> {
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  return fetch(`/api/v1${path}`, { ...init, headers });
+  return fetch(`${apiBase()}${path}`, { ...init, headers });
 }
 
 // 刷新令牌的单飞 Promise:并发 401 只触发一次刷新,其余请求等待同一结果后重试。
@@ -33,7 +34,7 @@ export async function refreshSession(): Promise<boolean> {
       try {
         const { refreshToken } = useAuthStore.getState();
         if (!refreshToken) return false;
-        const r = await fetch("/api/v1/auth/refresh", {
+        const r = await fetch(`${apiBase()}/auth/refresh`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ refresh_token: refreshToken }),
@@ -439,6 +440,7 @@ export interface MailList {
   address: string;
   owner_id: number; // 群主(users.id;0=管理员创建的系统邮件组)
   name: string; // 群显示名
+  group_name?: string; // 归属的联系人分组名(空=未分组)
   announcement: string; // 群公告(群主维护,成员可见)
   join_approval_required?: boolean;
   rename_by_manager_only?: boolean; // 仅群主/群管理员可修改群聊名称

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/mawt-dev/MawtEmail/internal/store"
+	"golang.org/x/net/html/atom"
+	xhtml "golang.org/x/net/html"
 )
 
 // ---- 管理端:协议维护(读 system.read,写 system.write) ----
@@ -128,8 +130,84 @@ func (s *Server) handleListAgreements(w http.ResponseWriter, r *http.Request) {
 	writeList(w, out)
 }
 
+// htmlToParagraphs 把富文本 HTML(管理端协议编辑器产物)转为安全的段落 HTML:
+// 仅保留文本与段落/换行语义,逐段转义输出,杜绝 XSS。
+// 块级标签(p/div/h1-6/li/blockquote/tr)与 <br> 产生段落边界,script/style 内容整体跳过。
+func htmlToParagraphs(raw string) string {
+	doc, err := xhtml.Parse(strings.NewReader(raw))
+	if err != nil {
+		// 解析失败按纯文本兜底(与旧行为一致)
+		return plainParagraphs(raw)
+	}
+	var paras []string
+	var cur strings.Builder
+	flush := func() {
+		p := strings.TrimSpace(cur.String())
+		if p != "" {
+			paras = append(paras, p)
+		}
+		cur.Reset()
+	}
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode {
+			// script/style 及内部内容整体跳过
+			if n.DataAtom == atom.Script || n.DataAtom == atom.Style {
+				return
+			}
+			block := n.DataAtom == atom.P || n.DataAtom == atom.Div || n.DataAtom == atom.Li ||
+				n.DataAtom == atom.Blockquote || n.DataAtom == atom.Tr || n.DataAtom == atom.Table ||
+				n.DataAtom == atom.Hr || (n.DataAtom >= atom.H1 && n.DataAtom <= atom.H6)
+			if block && (cur.Len() > 0 || len(paras) > 0) {
+				flush()
+			}
+			if n.DataAtom == atom.Br {
+				flush()
+			}
+		}
+		if n.Type == xhtml.TextNode {
+			cur.WriteString(n.Data)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+		if n.Type == xhtml.ElementNode && (n.DataAtom == atom.P || n.DataAtom == atom.Li ||
+			n.DataAtom == atom.Blockquote || n.DataAtom == atom.Tr || (n.DataAtom >= atom.H1 && n.DataAtom <= atom.H6)) {
+			flush()
+		}
+	}
+	walk(doc)
+	flush()
+	if len(paras) == 0 {
+		return plainParagraphs(raw)
+	}
+	var body strings.Builder
+	for _, p := range paras {
+		body.WriteString("<p>")
+		body.WriteString(html.EscapeString(p))
+		body.WriteString("</p>\n")
+	}
+	return body.String()
+}
+
+// plainParagraphs 纯文本 → 段落:按空行分段,段内换行转 <br>(兼容历史纯文本协议)。
+func plainParagraphs(s string) string {
+	var body strings.Builder
+	for _, para := range strings.Split(s, "\n\n") {
+		para = strings.TrimSpace(para)
+		if para == "" {
+			continue
+		}
+		body.WriteString("<p>")
+		lines := strings.Split(html.EscapeString(para), "\n")
+		body.WriteString(strings.Join(lines, "<br>"))
+		body.WriteString("</p>\n")
+	}
+	return body.String()
+}
+
 // handleAgreementPage 渲染公开协议 HTML 页面(独立于 SPA,无鉴权)。
-// 内容为管理员维护的纯文本,逐段转义输出,杜绝 XSS。
+// 内容可能是富文本(管理端编辑器)或纯文本,统一转段落输出,杜绝 XSS。
 func (s *Server) handleAgreementPage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -141,18 +219,7 @@ func (s *Server) handleAgreementPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "协议不存在")
 		return
 	}
-	// 纯文本 → 段落:按空行分段,段内换行转 <br>
-	var body strings.Builder
-	for _, para := range strings.Split(a.Content, "\n\n") {
-		para = strings.TrimSpace(para)
-		if para == "" {
-			continue
-		}
-		body.WriteString("<p>")
-		lines := strings.Split(html.EscapeString(para), "\n")
-		body.WriteString(strings.Join(lines, "<br>"))
-		body.WriteString("</p>\n")
-	}
+	body := htmlToParagraphs(a.Content)
 	page := `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -180,7 +247,7 @@ func (s *Server) handleAgreementPage(w http.ResponseWriter, r *http.Request) {
 <div class="wrap">
   <div class="brand">MawtEmail</div>
   <h1>` + html.EscapeString(a.Name) + `</h1>
-` + body.String() + `
+` + body + `
 </div>
 </body>
 </html>`

@@ -9,6 +9,7 @@ import { useBrand } from "@/store/brand";
 import { Button, Input, PasswordInput, Spinner, toast } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { getDeviceID } from "@/lib/device";
+import { isApp, getServerURL, setServerURL } from "@/lib/server";
 import { useI18n } from "@/i18n";
 
 interface LoginResp {
@@ -58,6 +59,20 @@ export default function Login() {
   const [captchaId, setCaptchaId] = useState("");
   const [captchaCode, setCaptchaCode] = useState("");
   const [capNonce, setCapNonce] = useState(0);
+  // 人机验证通过标记(仅约束"发送验证码"动作):发送成功后显示已通过,不再清空输入框
+  const [capPassed, setCapPassed] = useState(false);
+  // 安卓 App(Capacitor)内的服务器地址配置
+  const [appServer, setAppServer] = useState(getServerURL());
+  const appMode = isApp();
+
+  // App 内必须配置服务器地址,否则 API 请求会打到本地打包资源返回 HTML(JSON 解析失败)
+  function ensureServer(): boolean {
+    if (appMode && !appServer.trim()) {
+      setError(t("login.app_server_hint"));
+      return false;
+    }
+    return true;
+  }
 
   useEffect(() => {
     api
@@ -76,6 +91,7 @@ export default function Login() {
   async function submitForgot(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (!ensureServer()) return;
     setLoading(true);
     try {
       await api.post("/auth/forgot-password", {
@@ -102,6 +118,15 @@ export default function Login() {
       setError(t("login.code_need_email"));
       return;
     }
+    // 人机验证图已消费(上次发送成功):重新换图并要求再次验证
+    if (cfg?.login_captcha && capPassed) {
+      setCapPassed(false);
+      setCaptchaCode("");
+      setCapNonce((n) => n + 1);
+      setError(t("captcha.required"));
+      return;
+    }
+    if (!ensureServer()) return;
     setLoading(true);
     try {
       await api.post("/auth/login-code", {
@@ -112,11 +137,16 @@ export default function Login() {
       });
       setCooldown(60);
       if (cfg?.login_captcha) {
-        setCaptchaCode("");
-        setCapNonce((n) => n + 1);
+        // 人机验证仅针对"发送验证码"动作,发送成功后标记已通过并保留输入内容(不清空)
+        setCapPassed(true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("login.send_failed"));
+      if (cfg?.login_captcha) {
+        setCapPassed(false);
+        setCaptchaCode("");
+        setCapNonce((n) => n + 1);
+      }
     } finally {
       setLoading(false);
     }
@@ -125,6 +155,7 @@ export default function Login() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (!ensureServer()) return;
     setLoading(true);
     try {
       const email = buildEmail(local, cfg?.primary_domain ?? "");
@@ -241,6 +272,19 @@ export default function Login() {
           onSubmit={forgotMode ? submitForgot : twoFA ? submit2FA : submit}
           className="rounded-xl border border-ink-700 bg-ink-900 p-6"
         >
+          {/* 安卓 App:必须先配置服务器地址(打包资源无 /api 代理) */}
+          {appMode && (
+            <div className="mb-4">
+              <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("login.app_server")}</label>
+              <Input
+                type="url"
+                value={appServer}
+                onChange={(e) => { setAppServer(e.target.value); setServerURL(e.target.value); setError(""); }}
+                placeholder={t("login.app_server_ph")}
+              />
+              <p className="mt-1 text-[11px] text-ink-500">{t("login.app_server_hint")}</p>
+            </div>
+          )}
           {!forgotMode && !twoFA && (
             <div className="mb-4 flex rounded-lg border border-ink-700 bg-ink-950 p-0.5">
               {(["password", "code"] as const).map((m) => (
@@ -336,14 +380,18 @@ export default function Login() {
                     </div>
                     <p className="mt-2 text-xs text-ink-400">{t("login.code_hint")}</p>
                   </div>
-                  {cfg?.login_captcha && (
+                  {cfg?.login_captcha && (capPassed ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-accent-500/30 bg-accent-500/10 px-3 py-2 text-xs text-accent-400">
+                      <ShieldCheck className="size-4" /> {t("captcha.passed")}
+                    </div>
+                  ) : (
                     <CaptchaField
                       key={capNonce}
                       captchaId={captchaId}
                       captchaCode={captchaCode}
                       onChange={(id, c) => { setCaptchaId(id); setCaptchaCode(c); }}
                     />
-                  )}
+                  ))}
                 </>
               ) : (
                 <>
@@ -431,7 +479,9 @@ export default function Login() {
         </form>
 
         <p className="mt-6 text-center text-xs text-ink-500">
-          {t("login.footer")}
+          <a href="https://mawt.cc" target="_blank" rel="noopener noreferrer" title={t("login.footer_website")} className="cursor-pointer underline-offset-2 hover:text-ink-300 hover:underline">
+            {t("login.footer")}
+          </a>
         </p>
       </div>
     </div>

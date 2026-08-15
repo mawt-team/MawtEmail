@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import Login from "@/pages/Login";
@@ -26,8 +26,10 @@ import { useI18n } from "@/i18n";
 // 登录态恢复/刷新后拉取 RBAC 权限集(导航裁剪与路由守卫用)。
 // 每次会话(页面刷新)都重新拉取,避免 localStorage 持久化的旧权限残留:
 // 管理员在服务端调整角色后,刷新页面即可同步生效。
+// 返回 restoring:刷新后 refresh 恢复会话期间为 true,路由守卫应先展示加载而非跳转登录页。
 function useLoadPermissions() {
   const { token, refreshToken, setPermissions } = useAuthStore();
+  const [restoring, setRestoring] = useState(!!refreshToken && !token);
   useEffect(() => {
     const loadPerms = () => {
       api
@@ -38,21 +40,40 @@ function useLoadPermissions() {
         });
     };
     if (token) {
+      setRestoring(false);
       loadPerms();
       return;
     }
     // 访问令牌只存内存:刷新页面后先恢复会话,成功再拉权限
-    if (!refreshToken) return;
+    if (!refreshToken) {
+      setRestoring(false);
+      return;
+    }
+    setRestoring(true);
     refreshSession().then((ok) => {
+      setRestoring(false);
       if (ok) loadPerms();
     });
   }, [token, refreshToken, setPermissions]);
+  return restoring;
 }
+
+// restoringCtx 传递会话恢复状态给路由守卫(恢复期间展示加载而非跳转登录)。
+const restoringCtx = createContext(false);
 
 // RequirePerm:按 RBAC 权限码守卫路由;is_admin 兼容回退视为全权限
 function RequirePerm({ code, any, children }: { code?: string; any?: string[]; children: React.ReactNode }) {
   const { token, user, permissions } = useAuthStore();
   const { t } = useI18n();
+  const restoring = useContext(restoringCtx);
+  // 刷新页面后会话恢复期间:展示加载态,等 refresh 完成再决定去向(防止误跳回登录页)
+  if (restoring) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="animate-spin rounded-full border-2 border-ink-600 border-t-accent-500 size-6" />
+      </div>
+    );
+  }
   if (!token) return <Navigate to="/login" replace />;
   const ok =
     user?.is_admin ||
@@ -72,10 +93,11 @@ function RequirePerm({ code, any, children }: { code?: string; any?: string[]; c
 }
 
 export default function App() {
-  useLoadPermissions();
+  const restoring = useLoadPermissions();
   return (
     <>
       <ToastHost />
+      <restoringCtx.Provider value={restoring}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route
@@ -103,6 +125,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </restoringCtx.Provider>
     </>
   );
 }

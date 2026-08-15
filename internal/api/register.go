@@ -156,10 +156,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "邮箱格式不正确")
 		return
 	}
-	if !domainWhitelistAllowed(reg.DomainWhitelist, dom) {
-		writeErr(w, http.StatusForbidden, "该邮箱域名不在注册白名单内")
-		return
-	}
+	// 注册邮箱只需本服务器托管(后续 GetDomainByName 校验);
+	// 白名单仅约束信任邮箱域名(发送验证码与注册提交时校验),避免本域邮箱被外部后缀白名单误拦截。
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	trusted := strings.ToLower(strings.TrimSpace(req.TrustedEmail))
 	// 信任邮箱验证码:发给信任邮箱(而非正在注册的本域邮箱),避免死循环。

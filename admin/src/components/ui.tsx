@@ -267,7 +267,33 @@ export function RichTextEditor({ value, onChange, className }: { value: string; 
       if (ref.current.innerHTML !== clean) ref.current.innerHTML = clean;
     }
   }, [value]);
-  return <div ref={ref} contentEditable suppressContentEditableWarning onInput={(e) => onChange(sanitizeHtml(e.currentTarget.innerHTML))} className={cn("min-h-32 rounded border border-ink-700 bg-ink-950 p-3 text-sm text-ink-100 outline-none focus:border-accent-500", className)} />;
+  // 工具栏命令:execCommand 已废弃但仍是 contentEditable 无依赖方案的标准做法;
+  // 产物同样经 sanitizeHtml 白名单净化,不引入脚本风险。
+  function exec(cmd: string, arg?: string) {
+    ref.current?.focus();
+    document.execCommand(cmd, false, arg);
+    if (ref.current) onChange(sanitizeHtml(ref.current.innerHTML));
+  }
+  const btn = "flex size-7 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 cursor-pointer text-xs";
+  return (
+    <div className={cn("overflow-hidden rounded-lg border border-ink-700 bg-ink-950 focus-within:border-accent-500", className)}>
+      {/* 格式工具栏:加粗/斜体/下划线/删除线/标题/列表/引用/清除格式 */}
+      <div className="flex flex-wrap items-center gap-0.5 border-b border-ink-700 bg-ink-900 px-1.5 py-1">
+        <button type="button" title="加粗" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("bold"); }}><b>B</b></button>
+        <button type="button" title="斜体" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("italic"); }}><i>I</i></button>
+        <button type="button" title="下划线" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("underline"); }}><u>U</u></button>
+        <button type="button" title="删除线" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("strikeThrough"); }}><s>S</s></button>
+        <span className="mx-1 h-4 w-px bg-ink-700" />
+        <button type="button" title="标题" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "h3"); }}>H</button>
+        <button type="button" title="无序列表" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("insertUnorderedList"); }}>•≡</button>
+        <button type="button" title="有序列表" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("insertOrderedList"); }}>1≡</button>
+        <button type="button" title="引用" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "blockquote"); }}>&#10077;</button>
+        <span className="mx-1 h-4 w-px bg-ink-700" />
+        <button type="button" title="清除格式" className={btn} onMouseDown={(e) => { e.preventDefault(); exec("removeFormat"); }}>Tx</button>
+      </div>
+      <div ref={ref} contentEditable suppressContentEditableWarning onInput={(e) => onChange(sanitizeHtml(e.currentTarget.innerHTML))} className="min-h-32 p-3 text-sm text-ink-100 outline-none" />
+    </div>
+  );
 }
 
 // ---- Select(与客户端同款) ----

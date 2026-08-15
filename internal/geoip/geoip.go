@@ -83,13 +83,13 @@ func (r *Reader) Lookup(ipStr string) string {
 		return ""
 	}
 
-	// 优先中文,回退英文
-	country := nameZH(record.Country.Names, "country")
+	// 优先中文,回退英文;缺失时回退空串(避免把 "city" 等占位符当结果显示)
+	country := nameZH(record.Country.Names, "")
 	region := ""
 	if len(record.Subdivisions) > 0 {
-		region = nameZH(record.Subdivisions[0].Names, "region")
+		region = nameZH(record.Subdivisions[0].Names, "")
 	}
-	city := nameZH(record.City.Names, "city")
+	city := nameZH(record.City.Names, "")
 
 	return buildLocation(country, region, city)
 }

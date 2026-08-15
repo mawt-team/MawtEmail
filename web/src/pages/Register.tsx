@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, CircleHelp, UserPlus } from "lucide-react";
+import { CircleHelp, ShieldCheck, UserPlus } from "lucide-react";
 import { api, type Me, type PublicConfig } from "@/api/client";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
@@ -46,6 +46,8 @@ export default function Register() {
   const [cooldown, setCooldown] = useState(0);
   const [codeSent, setCodeSent] = useState(false);
   const [capNonce, setCapNonce] = useState(0);
+  // 人机验证通过标记(仅约束"发送验证码"动作):发送成功后显示已通过,不再清空输入框
+  const [capPassed, setCapPassed] = useState(false);
 
   useEffect(() => {
     api
@@ -68,6 +70,14 @@ export default function Register() {
       setError(t("register.need_trusted"));
       return;
     }
+    if (cfg?.register_captcha && capPassed) {
+      // 人机验证图已消费(上次发送成功):重新换图并要求再次验证
+      setCapPassed(false);
+      setCaptchaCode("");
+      setCapNonce((n) => n + 1);
+      setError(t("captcha.required"));
+      return;
+    }
     if (cfg?.register_captcha && captchaCode.trim().length !== 4) {
       setError(t("captcha.required"));
       return;
@@ -82,14 +92,14 @@ export default function Register() {
       });
       setCodeSent(true);
       setCooldown(60);
-      // 验证码已消费,重挂载人机验证组件换一张新图
+      // 人机验证仅针对"发送验证码"动作,发送成功后标记已通过并保留输入内容(不清空)
       if (cfg?.register_captcha) {
-        setCaptchaCode("");
-        setCapNonce((n) => n + 1);
+        setCapPassed(true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("register.send_failed"));
       if (cfg?.register_captcha) {
+        setCapPassed(false);
         setCaptchaCode("");
         setCapNonce((n) => n + 1);
       }
@@ -228,7 +238,11 @@ export default function Register() {
                 <p className="mt-1 text-[11px] text-ink-500">{t("register.trusted_email_desc")}</p>
               </div>
             )}
-            {cfg?.require_trusted_email && cfg.register_captcha && (
+            {cfg?.require_trusted_email && cfg.register_captcha && (capPassed ? (
+              <div className="flex items-center gap-2 rounded-lg border border-accent-500/30 bg-accent-500/10 px-3 py-2 text-xs text-accent-400">
+                <ShieldCheck className="size-4" /> {t("captcha.passed")}
+              </div>
+            ) : (
               <CaptchaField
                 key={capNonce}
                 captchaId={captchaId}
@@ -239,7 +253,7 @@ export default function Register() {
                   setCaptchaCode(code2);
                 }}
               />
-            )}
+            ))}
             {cfg?.require_trusted_email && (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("register.code")}</label>
@@ -310,7 +324,9 @@ export default function Register() {
         )}
 
         <p className="mt-6 text-center text-xs text-ink-500">
-          {t("login.footer")} <ArrowRight className="inline size-3" />
+          <a href="https://mawt.cc" target="_blank" rel="noopener noreferrer" title={t("login.footer_website")} className="cursor-pointer underline-offset-2 hover:text-ink-300 hover:underline">
+            {t("login.footer")}
+          </a>
         </p>
       </div>
     </div>

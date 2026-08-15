@@ -49,6 +49,12 @@ var NotifyEvents = []NotifyEventMeta{
 		DescZh: "用户选择验证码登录时发送验证码。", DescEn: "Sent with a verification code when the user signs in with a one-time code.",
 		TagsZh: []string{"认证安全", "事务邮件"}, TagsEn: []string{"Auth", "Transactional"},
 	},
+	{
+		Event:  domain.NotifyMailGroupInvite,
+		NameZh: "邮件群邀请", NameEn: "Mail Group Invitation",
+		DescZh: "邀请用户加入邮件群时发送邀请卡片邮件。", DescEn: "Sent with an invitation card when a member invites someone to join a mail group.",
+		TagsZh: []string{"邮件群", "事务邮件"}, TagsEn: []string{"Mail Group", "Transactional"},
+	},
 }
 
 // defaultNotifyTemplates 官方默认模板(事件×语言)。
@@ -206,6 +212,64 @@ var defaultNotifyTemplates = map[string]map[string]domain.NotifyTemplate{
       <p>Hello {{email}},</p>
       <p>Your mailbox has been created. Sign in to get started:</p>
       <p style="text-align:center;margin:28px 0;"><a href="{{login_url}}" style="display:inline-block;background:#5b5bd6;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;">Sign In</a></p>
+    </div>
+    <div style="padding:16px 32px;background:#fafafa;color:#a1a1aa;font-size:12px;">This is an automated message from {{site_name}}.</div>
+  </div>
+</body>
+</html>`,
+		},
+	},
+	domain.NotifyMailGroupInvite: {
+		"zh": {
+			Subject: "{{inviter}} 邀请你加入邮件群 {{group_name}}",
+			HTML: `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#18181b;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;">
+    <div style="background:#5b5bd6;padding:24px 32px;"><h1 style="margin:0;color:#ffffff;font-size:20px;">邮件群邀请</h1></div>
+    <div style="padding:32px;">
+      <p>{{email}},您好:</p>
+      <p>{{inviter}} 邀请你加入邮件群:</p>
+      <div style="margin:24px 0;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">
+        <div style="padding:16px 20px;background:#fafafa;border-bottom:1px solid #e4e4e7;">
+          <div style="font-size:16px;font-weight:700;color:#18181b;">{{group_name}}</div>
+          <div style="font-size:12px;color:#71717a;margin-top:2px;">{{group_address}}</div>
+        </div>
+        <div style="padding:16px 20px;background:#ffffff;">
+          <p style="text-align:center;margin:0;"><a href="{{invite_url}}" style="display:inline-block;background:#5b5bd6;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;">接受邀请</a></p>
+          <p style="color:#71717a;font-size:12px;margin-top:12px;">点击按钮即可加入群聊。若按钮无法点击,请复制链接到浏览器打开:{{invite_url}}</p>
+        </div>
+      </div>
+      <p style="color:#71717a;font-size:12px;">如非本人意愿加入,请忽略此邮件。</p>
+    </div>
+    <div style="padding:16px 32px;background:#fafafa;color:#a1a1aa;font-size:12px;">{{site_name}} 系统自动发送,请勿直接回复。</div>
+  </div>
+</body>
+</html>`,
+		},
+		"en": {
+			Subject: "{{inviter}} invited you to join {{group_name}}",
+			HTML: `<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"></head>
+<body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#18181b;">
+  <div style="max-width:640px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;">
+    <div style="background:#5b5bd6;padding:24px 32px;"><h1 style="margin:0;color:#ffffff;font-size:20px;">Mail Group Invitation</h1></div>
+    <div style="padding:32px;">
+      <p>Hello {{email}},</p>
+      <p>{{inviter}} invited you to join the mail group:</p>
+      <div style="margin:24px 0;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">
+        <div style="padding:16px 20px;background:#fafafa;border-bottom:1px solid #e4e4e7;">
+          <div style="font-size:16px;font-weight:700;color:#18181b;">{{group_name}}</div>
+          <div style="font-size:12px;color:#71717a;margin-top:2px;">{{group_address}}</div>
+        </div>
+        <div style="padding:16px 20px;background:#ffffff;">
+          <p style="text-align:center;margin:0;"><a href="{{invite_url}}" style="display:inline-block;background:#5b5bd6;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;">Accept Invitation</a></p>
+          <p style="color:#71717a;font-size:12px;margin-top:12px;">Click the button to join the group. If the button does not work, copy this link into your browser: {{invite_url}}</p>
+        </div>
+      </div>
+      <p style="color:#71717a;font-size:12px;">If you do not wish to join, ignore this email.</p>
     </div>
     <div style="padding:16px 32px;background:#fafafa;color:#a1a1aa;font-size:12px;">This is an automated message from {{site_name}}.</div>
   </div>

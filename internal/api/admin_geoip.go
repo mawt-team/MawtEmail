@@ -2,10 +2,33 @@ package api
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// handleAdminGeoIPLookup 管理端 IP 定位验证:输入 IP 返回地理位置(排查数据库是否生效)。
+func (s *Server) handleAdminGeoIPLookup(w http.ResponseWriter, r *http.Request) {
+	if s.geoipDB == nil {
+		writeErr(w, http.StatusServiceUnavailable, "GeoIP 服务未初始化")
+		return
+	}
+	var req struct {
+		IP string `json:"ip"`
+	}
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.IP) == "" {
+		writeErr(w, http.StatusBadRequest, "请提供 IP 地址")
+		return
+	}
+	ip := strings.TrimSpace(req.IP)
+	if net.ParseIP(ip) == nil {
+		writeErr(w, http.StatusBadRequest, "无效的 IP 地址")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ip": ip, "location": s.geoipDB.Lookup(ip)})
+}
 
 // handleAdminGeoIPStatus 返回 GeoIP 数据库状态(是否加载、构建日期、类型)。
 func (s *Server) handleAdminGeoIPStatus(w http.ResponseWriter, _ *http.Request) {

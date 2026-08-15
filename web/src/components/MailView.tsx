@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Mail as MailIcon, Trash2, Reply, ReplyAll, Forward, MailOpen, MailCheck, Paperclip, Download, Star, Pin, Printer, Undo2, Eye, X, Send, CheckSquare, CalendarClock, ShieldAlert, Flag, AlarmClock, VolumeX, Volume2, Languages, LockKeyhole, MoreHorizontal, ChevronRight, AlertTriangle } from "lucide-react";
+import { Mail as MailIcon, Trash2, Reply, ReplyAll, Forward, MailOpen, MailCheck, Paperclip, Download, Star, Pin, Printer, Undo2, Eye, X, Send, CheckSquare, CalendarClock, ShieldAlert, Flag, AlarmClock, VolumeX, Volume2, Languages, LockKeyhole, MoreHorizontal, ChevronRight, AlertTriangle, UserPlus, Check } from "lucide-react";
 import { Avatar, Button, ConfirmModal, EmptyState, PasswordInput, Spinner, cn, toast } from "@/components/ui";
 import { formatTime } from "@/components/MailList";
 import { sanitizeHtml, interceptRemoteImages } from "@/lib/sanitize";
 import { useAuthStore } from "@/store/auth";
 import { api } from "@/api/client";
+import { apiBase } from "@/lib/server";
 import { useI18n } from "@/i18n";
 import type { MailDetail, Attachment, TrackingInfo } from "@/api/client";
 
@@ -210,6 +211,38 @@ export default function MailView({
   const [autoAttach, setAutoAttach] = useState(true);
   const [senderRevealed, setSenderRevealed] = useState(false);
   const [attachRevealed, setAttachRevealed] = useState(false);
+  // 邮件群邀请卡片:点击正文中的邀请链接在当前页面弹窗确认(不跳转)
+  const [invCardToken, setInvCardToken] = useState<string | null>(null);
+  const [invCardInfo, setInvCardInfo] = useState<{ list_name?: string; list_address?: string; approval_required?: boolean } | null>(null);
+  const [invCardBusy, setInvCardBusy] = useState(false);
+  const [invCardDone, setInvCardDone] = useState<null | "accepted" | "reviewing">(null);
+
+  // 打开邀请弹窗:拉取邀请信息(邀请链接仅发给本人,校验失败直接提示)
+  function openGroupInvite(token: string) {
+    setInvCardToken(token);
+    setInvCardInfo(null);
+    setInvCardDone(null);
+    api
+      .get<{ list_name?: string; list_address?: string; approval_required?: boolean }>(`/mail-list-invitations/${encodeURIComponent(token)}`)
+      .then((inv) => setInvCardInfo(inv ?? null))
+      .catch((e) => toast(e instanceof Error ? e.message : t("contacts.invite_invalid")));
+  }
+
+  // 接受邀请:审核规则由服务端判定(群主/管理员邀请或未开审核直接入群,否则进入审批队列)
+  async function acceptGroupInvite() {
+    if (!invCardToken || invCardBusy) return;
+    setInvCardBusy(true);
+    try {
+      const r = await api.post<{ accepted: boolean; reviewing: boolean }>(`/mail-list-invitations/${encodeURIComponent(invCardToken)}/accept`, {});
+      setInvCardDone(r.reviewing ? "reviewing" : "accepted");
+      toast(r.reviewing ? t("contacts.invite_reviewing") : t("contacts.invite_accepted"));
+      onQuickReplySent?.();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("contacts.invite_accept_failed"));
+    } finally {
+      setInvCardBusy(false);
+    }
+  }
 
   // 读取偏好:load_remote_images=true 时自动加载远程图片(设置中心开关)
   useEffect(() => {
@@ -254,12 +287,20 @@ export default function MailView({
 
   useEffect(() => setRemoteCount(rendered.count), [rendered.count]);
 
-  // 外部链接点击拦截:确认后新窗口打开(同域放行;非 http/https/mailto 一律忽略)
+  // 外部链接点击拦截:确认后新窗口打开(同域放行;非 http/https/mailto 一律忽略);
+  // 邮件群邀请链接(/group-invite/)不跳转,在当前页面弹窗确认接受。
   function onBodyClick(e: React.MouseEvent<HTMLDivElement>) {
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;
     const href = a.getAttribute("href") || "";
     if (!href || href.startsWith("#")) return;
+    // 群邀请卡片链接:拦截跳转,弹窗确认接受
+    const invMatch = /(?:group-invite%2F|group-invite\/)([0-9a-f]{64})/.exec(decodeURIComponent(href));
+    if (invMatch) {
+      e.preventDefault();
+      openGroupInvite(invMatch[1]);
+      return;
+    }
     try {
       const url = new URL(href, window.location.origin);
       if (url.origin === window.location.origin) return;
@@ -390,7 +431,7 @@ export default function MailView({
     if (!mail) return;
     try {
       const token = useAuthStore.getState().token;
-      const resp = await fetch(`/api/v1/mails/${mail.id}/attachments/download-all`, {
+      const resp = await fetch(`${apiBase()}/mails/${mail.id}/attachments/download-all`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {
@@ -413,7 +454,7 @@ export default function MailView({
   async function downloadAttachment(a: Attachment) {
     if (!mail) return;
     const token = useAuthStore.getState().token;
-    const resp = await fetch(`/api/v1/mails/${mail.id}/attachments/${a.index}/download`, {
+    const resp = await fetch(`${apiBase()}/mails/${mail.id}/attachments/${a.index}/download`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!resp.ok) return;
@@ -431,7 +472,7 @@ export default function MailView({
     if (!mail) return;
     try {
       const token = useAuthStore.getState().token;
-      const resp = await fetch(`/api/v1/mails/${mail.id}/attachments/${a.index}/download`, {
+      const resp = await fetch(`${apiBase()}/mails/${mail.id}/attachments/${a.index}/download`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {
@@ -459,7 +500,7 @@ export default function MailView({
   async function downloadEml() {
     if (!mail) return;
     const token = useAuthStore.getState().token;
-    const resp = await fetch(`/api/v1/mails/${mail.id}/raw`, {
+    const resp = await fetch(`${apiBase()}/mails/${mail.id}/raw`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!resp.ok) return;
@@ -916,6 +957,42 @@ export default function MailView({
                 className="h-full w-full rounded-card border border-ink-700 bg-white"
                 onClick={(e) => e.stopPropagation()}
               />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 邮件群邀请卡片弹窗:在当前页面确认接受,不跳转(审核规则由服务端判定) */}
+      {invCardToken && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" onClick={() => setInvCardToken(null)}>
+          <div role="dialog" aria-modal="true" aria-label={t("contacts.invite_title")} className="w-full max-w-sm rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            {invCardDone ? (
+              <div className="space-y-4 py-4 text-center">
+                <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-accent-500 text-on-accent"><Check className="size-6" /></div>
+                <div className="text-sm text-ink-100">{invCardDone === "reviewing" ? t("contacts.invite_reviewing") : t("contacts.invite_accepted")}</div>
+                <Button variant="outline" size="sm" onClick={() => setInvCardToken(null)}>{t("common.close")}</Button>
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div>
+                  <div className="text-[15px] font-semibold text-ink-100">{t("contacts.invite_title")}</div>
+                  <p className="mt-1 text-xs text-ink-400">
+                    {invCardInfo?.list_name || invCardInfo?.list_address || t("common.loading")}
+                  </p>
+                  {invCardInfo?.approval_required && (
+                    <p className="mt-2 rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-[11px] text-ink-400">
+                      {t("contacts.join_approval")}
+                    </p>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" size="sm" onClick={() => setInvCardToken(null)}>{t("common.cancel")}</Button>
+                  <Button size="sm" onClick={() => void acceptGroupInvite()} disabled={invCardBusy || !invCardInfo}>
+                    {invCardBusy ? <Spinner className="size-3.5 border-ink-600 border-t-accent-500" /> : <UserPlus className="size-3.5" />}
+                    {t("contacts.invite_accept")}
+                  </Button>
+                </div>
+              </div>
             )}
           </div>
         </div>

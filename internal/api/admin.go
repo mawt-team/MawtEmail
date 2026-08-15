@@ -111,6 +111,7 @@ func (s *Server) adminRoutes() http.Handler {
 	// GeoIP 数据库管理(读 system.read,写 system.write)
 	mux.HandleFunc("GET /api/v1/admin/geoip/status", s.requirePerm(auth.PermSystemRead, s.handleAdminGeoIPStatus))
 	mux.HandleFunc("POST /api/v1/admin/geoip/upload", s.requirePerm(auth.PermSystemWrite, s.handleAdminGeoIPUpload))
+	mux.HandleFunc("POST /api/v1/admin/geoip/lookup", s.requirePerm(auth.PermSystemRead, s.handleAdminGeoIPLookup))
 	return s.loadPerms(mux)
 }
 

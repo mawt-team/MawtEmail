@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, ShieldCheck, RefreshCw, Server, Timer, Send, Gauge, Globe, Upload, CheckCircle2, AlertCircle } from "lucide-react";
+import { Database, ShieldCheck, RefreshCw, Server, Timer, Send, Gauge, Globe, Upload, CheckCircle2, AlertCircle, Search } from "lucide-react";
 import { api } from "@/api/client";
 import { Button, Card, PageHeader, Table, Td, Tr, cn, toast } from "@/components/ui";
 import { useI18n } from "@/i18n";
@@ -42,6 +42,10 @@ export default function System() {
   const [st, setSt] = useState<SystemStatus | null>(null);
   const [geoip, setGeoip] = useState<GeoIPStatus | null>(null);
   const [uploading, setUploading] = useState(false);
+  // GeoIP 查询验证(排查"上传后不显示地理位置"):输入 IP 直接查询
+  const [lookupIP, setLookupIP] = useState("");
+  const [lookupRes, setLookupRes] = useState<{ ip: string; location: string } | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
 
   async function load() {
     try {
@@ -69,11 +73,28 @@ export default function System() {
       if (resp.ok) {
         toast(t("system.geoip_success"));
         setGeoip(resp);
+        setLookupRes(null);
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : t("common.request_failed"));
     } finally {
       setUploading(false);
+    }
+  }
+
+  // GeoIP 查询验证:输入公网 IP 直接查地理位置,验证数据库是否真正生效
+  async function handleGeoIPLookup() {
+    const ip = lookupIP.trim();
+    if (!ip) return;
+    setLookupBusy(true);
+    try {
+      const r = await api.post<{ ip: string; location: string }>("/admin/geoip/lookup", { ip });
+      setLookupRes(r);
+    } catch (err) {
+      setLookupRes({ ip, location: "" });
+      toast(err instanceof Error ? err.message : t("common.request_failed"));
+    } finally {
+      setLookupBusy(false);
     }
   }
 
@@ -196,23 +217,45 @@ export default function System() {
               )}
             </div>
             <p className="text-[11px] text-ink-500">{t("system.geoip_hint")}</p>
-            <label className="inline-block cursor-pointer">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={uploading}
-                onClick={() => document.getElementById("geoip-file")?.click()}
-              >
-                <Upload className="size-3.5" /> {uploading ? t("system.geoip_uploading") : t("system.geoip_upload")}
-              </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-block cursor-pointer">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={uploading}
+                  onClick={() => document.getElementById("geoip-file")?.click()}
+                >
+                  <Upload className="size-3.5" /> {uploading ? t("system.geoip_uploading") : t("system.geoip_upload")}
+                </Button>
+                <input
+                  id="geoip-file"
+                  type="file"
+                  accept=".mmdb"
+                  className="hidden"
+                  onChange={(e) => void handleGeoIPUpload(e)}
+                />
+              </label>
+            </div>
+            {/* IP 查询验证:上传后输入公网 IP 直接验证数据库是否生效 */}
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink-700 pt-3">
               <input
-                id="geoip-file"
-                type="file"
-                accept=".mmdb"
-                className="hidden"
-                onChange={(e) => void handleGeoIPUpload(e)}
+                value={lookupIP}
+                onChange={(e) => setLookupIP(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleGeoIPLookup()}
+                placeholder={t("system.geoip_lookup_ph")}
+                className="w-44 rounded-lg border border-ink-700 bg-ink-950 px-2.5 py-1.5 text-xs text-ink-100 outline-none focus:border-accent-500"
               />
-            </label>
+              <Button variant="outline" size="sm" disabled={lookupBusy || !lookupIP.trim()} onClick={() => void handleGeoIPLookup()}>
+                <Search className="size-3.5" /> {t("system.geoip_lookup")}
+              </Button>
+              {lookupRes && (
+                <span className="text-xs text-ink-300">
+                  {lookupRes.ip}: <span className={lookupRes.location ? "text-accent-400" : "text-ink-500"}>
+                    {lookupRes.location || t("system.geoip_lookup_empty")}
+                  </span>
+                </span>
+              )}
+            </div>
           </div>
         ) : (
           <div className="py-4 text-center text-xs text-ink-500">{t("common.empty")}</div>

@@ -530,12 +530,26 @@ body {
 .mail-body {
   line-height: 1.8;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .mail-body a {
   color: var(--color-accent-400);
 }
 .mail-body img {
   max-width: 100%;
+  height: auto;
+}
+/* 营销邮件常用表格布局:窄窗口下限制表格宽度防溢出把文字挤出错位 */
+.mail-body table {
+  max-width: 100%;
+  table-layout: auto;
+}
+.mail-body td,
+.mail-body th {
+  vertical-align: top;
+  max-width: 100%;
+  word-break: break-word;
 }
 .mail-body pre {
   overflow-x: auto;

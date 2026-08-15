@@ -53,10 +53,11 @@ type NotifyTemplate struct {
 
 // 通知事件码。
 const (
-	NotifyPasswordReset = "password_reset"
-	NotifyVerifyEmail   = "verify_email"
-	NotifyWelcome       = "welcome"
-	NotifyLoginCode     = "login_code" // 登录邮箱验证码
+	NotifyPasswordReset  = "password_reset"
+	NotifyVerifyEmail    = "verify_email"
+	NotifyWelcome        = "welcome"
+	NotifyLoginCode      = "login_code"        // 登录邮箱验证码
+	NotifyMailGroupInvite = "mail_group_invite" // 邮件群邀请卡片邮件
 )
 
 // SettingJSON 将设置序列化为 JSONB 值。

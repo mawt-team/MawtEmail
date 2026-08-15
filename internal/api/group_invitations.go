@@ -12,7 +12,6 @@ import (
 	"github.com/mawt-dev/MawtEmail/internal/domain"
 	"github.com/mawt-dev/MawtEmail/internal/store"
 )
-
 func invitationToken() (plain, hash string, err error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -79,6 +78,17 @@ func (s *Server) handleCreateMailListInvitation(w http.ResponseWriter, r *http.R
 	if invitee != "" {
 		if target, _, targetErr := s.store.GetUserByEmail(r.Context(), invitee); targetErr == nil {
 			_ = s.store.CreateUserNotification(r.Context(), 0, target.ID, "group_invite", "邀请你加入邮件群", l.Name+"（"+l.Address+"）", "/group-invite/"+plain)
+			// 站内用户同时发邀请卡片邮件:用户点卡片即可接受(需登录后弹窗确认),不跳转页面
+			groupName := l.Name
+			if groupName == "" {
+				groupName = l.Address
+			}
+			s.sendNotifyMail(r.Context(), invitee, domain.NotifyMailGroupInvite, "zh", map[string]string{
+				"inviter":      email,
+				"group_name":   groupName,
+				"group_address": l.Address,
+				"invite_url":   url,
+			})
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"invitation": inv, "url": url})

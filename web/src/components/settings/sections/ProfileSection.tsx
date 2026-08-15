@@ -4,6 +4,7 @@ import { Avatar, Button, Card, Input, Modal, Pagination, PasswordInput, toast } 
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
 import { api, type Me } from "@/api/client";
+import { apiBase } from "@/lib/server";
 import type { SetSave } from "./MailReadSection";
 import TrustedEmailSettings from "../TrustedEmailSettings";
 
@@ -171,7 +172,7 @@ export default function ProfilePage({ setSave }: { setSave: SetSave }) {
   // 导出全部邮件为 mbox(浏览器下载,带 JWT)
   function exportMbox() {
     const token = useAuthStore.getState().token;
-    fetch(`/api/v1/mails/export.mbox`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    fetch(`${apiBase()}/mails/export.mbox`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then((res) => {
         if (!res.ok) throw new Error(String(res.status));
         return res.blob();

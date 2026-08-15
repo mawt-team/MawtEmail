@@ -4,6 +4,7 @@ import { Keyboard, X, Search, PanelLeftOpen, PanelLeftClose, CheckCheck, Bell, B
 import { api, externalDisplayName, type Me, type Mail, type MailDetail, type Mailbox, type Paged, type BatchAction, type BatchResult, type SearchFilterOpts, type MailLabel, type ExternalAccount, type ExternalMailStat, type CloudFile, type UserNotification } from "@/api/client";
 import { Kbd, ToastHost, ConfirmModal, toast, cn, Input, PasswordInput, Button } from "@/components/ui";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { apiBase } from "@/lib/server";
 import { useAuthStore } from "@/store/auth";
 import { useBrand } from "@/store/brand";
 import { useDragResize } from "@/lib/useDragResize";
@@ -73,7 +74,7 @@ function connectSSE(
   };
   const run = async () => {
     try {
-      const res = await fetch("/api/v1/events", {
+      const res = await fetch(`${apiBase()}/events`, {
         headers: { Authorization: `Bearer ${token}` },
         signal: abort.signal,
       });
@@ -539,7 +540,7 @@ export default function Mailbox() {
     }
     const tk = useAuthStore.getState().token;
     try {
-      const resp = await fetch("/api/v1/mails/attachments/download-batch", {
+      const resp = await fetch(`${apiBase()}/mails/attachments/download-batch`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -993,7 +994,7 @@ export default function Mailbox() {
       case "forward_attach": {
         // 转发为附件(I29):拉取原邮件 raw 作为 .eml 附件打开写信
         const tk = useAuthStore.getState().token;
-        fetch(`/api/v1/mails/${m.id}/raw`, { headers: tk ? { Authorization: `Bearer ${tk}` } : {} })
+        fetch(`${apiBase()}/mails/${m.id}/raw`, { headers: tk ? { Authorization: `Bearer ${tk}` } : {} })
           .then((res) => (res.ok ? res.blob() : Promise.reject()))
           .then((blob) => {
             const nm = `${(m.subject || "mail").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60)}.eml`;
@@ -1024,7 +1025,7 @@ export default function Mailbox() {
       case "view_source": {
         // 查看源码(I36):原始 RFC 5322 文本新窗口展示(完整转义防 XSS)
         const tk2 = useAuthStore.getState().token;
-        fetch(`/api/v1/mails/${m.id}/raw`, { headers: tk2 ? { Authorization: `Bearer ${tk2}` } : {} })
+        fetch(`${apiBase()}/mails/${m.id}/raw`, { headers: tk2 ? { Authorization: `Bearer ${tk2}` } : {} })
           .then((res) => (res.ok ? res.text() : Promise.reject()))
           .then((txt) => {
             const w = window.open("", "_blank");
@@ -1130,7 +1131,7 @@ export default function Mailbox() {
       case "export_eml":
         if (m.id) {
           const token = useAuthStore.getState().token;
-          fetch(`/api/v1/mails/${m.id}/raw`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+          fetch(`${apiBase()}/mails/${m.id}/raw`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
             .then((res) => (res.ok ? res.blob() : Promise.reject()))
             .then((blob) => {
               const url = URL.createObjectURL(blob);
@@ -1971,8 +1972,8 @@ export default function Mailbox() {
             </div>
             <DragHandle onStart={listCol.startDrag} />
 
-            {/* 右栏:邮件详情 */}
-            <div className="mail-detail-pane flex-1 overflow-hidden bg-ink-950">
+            {/* 右栏:邮件详情(min-w-0 防 flex 子项被内容撑宽挤压正文) */}
+            <div className="mail-detail-pane min-w-0 flex-1 overflow-hidden bg-ink-950">
               <MailView
                 mail={detailQuery.data}
                 loading={detailQuery.isLoading && selectedId !== null}

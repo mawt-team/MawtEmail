@@ -9,6 +9,7 @@ import {
   Settings2, Crown,
 } from "lucide-react";
 import { api, type MailList, type MailListMember, type MailListJoinRequest, type MailListSettings, type MailListMessage, type MailListMessagesResponse } from "@/api/client";
+import { apiBase } from "@/lib/server";
 import { Button, Input, Textarea, SlidePanel, ConfirmModal, EmptyState, toast, Avatar, cn, Switch } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
@@ -107,8 +108,9 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [adminSet, setAdminSet] = useState<Set<number>>(new Set()); // 群管理员多选(编辑态)
   const [listBusy, setListBusy] = useState(false);
   const [createListOpen, setCreateListOpen] = useState(false);   // 创建邮件群弹窗
-  const [newListAddr, setNewListAddr] = useState("");            // 创建:群地址
+  const [newListAddr, setNewListAddr] = useState("");            // 创建:群地址(仅前缀即可,空自动生成)
   const [newListName, setNewListName] = useState("");            // 创建:群名称
+  const [newListGroup, setNewListGroup] = useState("");          // 创建:归属分组(空=不选)
   const [joinListOpen, setJoinListOpen] = useState(false);       // 加入邮件群弹窗
   const [joinAddr, setJoinAddr] = useState("");                  // 加入:群地址
   const [joinEmail, setJoinEmail] = useState("");                // 加入:我的邮箱
@@ -121,8 +123,6 @@ export default function Contacts({ onCompose, onOpenMail }: {
   const [noteEdit, setNoteEdit] = useState<{ note: string; nickname: string } | null>(null);      // 备注+本群昵称
   const [addMemberOpen, setAddMemberOpen] = useState(false);      // 添加成员弹窗
   const [addMemberAddr, setAddMemberAddr] = useState("");
-  const [inviteMode, setInviteMode] = useState<"email" | "link">("email");
-  const [inviteUrl, setInviteUrl] = useState("");
   // ---- 群聊时间线 ----
   const [chatMails, setChatMails] = useState<MailListMessage[]>([]);
   const [chatText, setChatText] = useState("");
@@ -244,16 +244,16 @@ export default function Contacts({ onCompose, onOpenMail }: {
     setListBusy(false);
   }, [meId, userEmail]);
 
-  // 创建邮件群(地址须在本人所属域,与用户/别名不冲突)
+  // 创建邮件群(地址支持仅前缀/留空自动生成;可归属到联系人分组)
   async function createMailList() {
     const addr = newListAddr.trim();
-    if (!addr) return;
     try {
-      await api.post("/mail-lists", { address: addr, name: newListName.trim() });
+      await api.post("/mail-lists", { address: addr, name: newListName.trim(), group_name: newListGroup });
       toast(t("contacts.group_created"));
       setCreateListOpen(false);
       setNewListAddr("");
       setNewListName("");
+      setNewListGroup("");
       await loadMailLists();
     } catch (e) { fail(e); }
   }
@@ -363,22 +363,13 @@ export default function Contacts({ onCompose, onOpenMail }: {
     setNoteEdit(null);
   }
 
-  // 手动添加成员(群主/群员均可,对标微信群聊邀请入群)
+  // 手动添加成员(群主/群员均可,对标微信群聊邀请入群):仅选用户,发送邀请卡片邮件
   async function addMember() {
     if (selListId === null || !addMemberAddr.trim()) return;
     try {
-      const r = await api.post<{ url: string }>(`/mail-lists/${selListId}/invitations`, { email: addMemberAddr.trim() });
-      setInviteUrl(r.url || "");
+      await api.post<{ url: string }>(`/mail-lists/${selListId}/invitations`, { email: addMemberAddr.trim() });
       toast(t("contacts.invite_sent"));
       setAddMemberAddr("");
-    } catch (e) { fail(e); }
-  }
-
-  async function createInviteLink() {
-    if (selListId === null) return;
-    try {
-      const r = await api.post<{ url: string }>(`/mail-lists/${selListId}/invitations`, {});
-      setInviteUrl(r.url || "");
     } catch (e) { fail(e); }
   }
 
@@ -510,25 +501,6 @@ export default function Contacts({ onCompose, onOpenMail }: {
 
   function fail(e: unknown) { toast(e instanceof Error ? e.message : t("settings.save_failed")); }
 
-  // 复制到剪贴板(优先 Clipboard API,非安全上下文降级 execCommand)
-  async function copyText(text: string) {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
-      toast(t("common.copied"));
-    } catch { toast(t("common.copy_failed")); }
-  }
-
   function startEdit(c?: Contact) {
     setEditing(c ?? null);
     setEmail(c?.email ?? "");
@@ -592,7 +564,7 @@ export default function Contacts({ onCompose, onOpenMail }: {
   async function exportVCF() {
     try {
       const token = useAuthStore.getState().token;
-      const resp = await fetch("/api/v1/contacts/export", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const resp = await fetch(`${apiBase()}/contacts/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (!resp.ok) { toast(t("contacts.export_failed")); return; }
       const url = URL.createObjectURL(await resp.blob());
       const link = document.createElement("a");
@@ -771,11 +743,11 @@ export default function Contacts({ onCompose, onOpenMail }: {
             </div>
             {groupsExpanded && (
               <div className="space-y-0.5 pl-6">
-                {/* 我的邮件群(真实群地址,成员可收发群邮件) */}
-                {mailLists.length > 0 && (
+                {/* 我的邮件群(真实群地址,成员可收发群邮件;未归属分组的群) */}
+                {mailLists.filter((l) => !l.group_name || !groups.some((g) => g.name === l.group_name)).length > 0 && (
                   <>
                     <div className="px-2 pt-1 text-[10px] font-medium text-ink-500">{t("contacts.my_groups")}</div>
-                    {mailLists.map((l) => (
+                    {mailLists.filter((l) => !l.group_name || !groups.some((g) => g.name === l.group_name)).map((l) => (
                       <button key={l.id} onClick={() => void openListDetail(l)}
                         className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
                           selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
@@ -788,19 +760,34 @@ export default function Contacts({ onCompose, onOpenMail }: {
                     ))}
                   </>
                 )}
-                {/* 联系人分组(本地整理,非真实群地址) */}
+                {/* 联系人分组(本地整理,非真实群地址);归属该分组的邮件群展示在分组下方 */}
                 {groups.length > 0 && (
                   <>
                     <div className="px-2 pt-1 text-[10px] font-medium text-ink-500">{t("contacts.field_group")}</div>
-                    {groups.map((g) => (
-                      <button key={g.id} onClick={() => switchView(`g${g.id}`)}
-                        className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
-                          view === `g${g.id}` ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
-                        <Users className="size-3 text-ink-400" />
-                        <span className="flex-1 truncate text-left">{g.name}</span>
-                        <span className="text-[10px] text-ink-500">{membersByGroup.get(g.id)?.size ?? 0}</span>
-                      </button>
-                    ))}
+                    {groups.map((g) => {
+                      const groupLists = mailLists.filter((l) => l.group_name === g.name);
+                      return (
+                        <div key={g.id}>
+                          <button onClick={() => switchView(`g${g.id}`)}
+                            className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
+                              view === `g${g.id}` ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                            <Users className="size-3 text-ink-400" />
+                            <span className="flex-1 truncate text-left">{g.name}</span>
+                            <span className="text-[10px] text-ink-500">{membersByGroup.get(g.id)?.size ?? 0}</span>
+                          </button>
+                          {groupLists.map((l) => (
+                            <button key={l.id} onClick={() => void openListDetail(l)}
+                              className={cn("ml-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-2 py-1 text-xs transition-colors cursor-pointer",
+                                selListId === l.id ? "bg-ink-800 font-medium text-ink-100" : "text-ink-300 hover:bg-ink-850 hover:text-ink-100")}>
+                              <GroupAvatar members={l.id === selListId ? listMembers : (membersByList.get(l.id) ?? [])} name={l.name || l.address} size={18} />
+                              <span className="flex-1 truncate text-left">{l.note || l.nickname || l.name || l.address}</span>
+                              {l.pinned && <Pin className="size-3 shrink-0 text-accent-400" />}
+                              {l.mute && <BellOff className="size-3 shrink-0 text-ink-500" />}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </>
                 )}
                 <button onClick={() => switchView("ungrouped")}
@@ -1177,8 +1164,8 @@ export default function Contacts({ onCompose, onOpenMail }: {
                       </div>
                     );
                   })}
-                  {/* 添加成员:群主/群员均可(对标微信群聊邀请入群) */}
-                  <button onClick={() => { setAddMemberAddr(""); setInviteUrl(""); setInviteMode("email"); setAddMemberOpen(true); }}
+                  {/* 添加成员:群主/群员均可(选用户发邀请卡片邮件) */}
+                  <button onClick={() => { setAddMemberAddr(""); setAddMemberOpen(true); }}
                     className="flex flex-col items-center gap-1 rounded-lg p-1.5 text-ink-400 hover:bg-ink-850 hover:text-ink-100 cursor-pointer">
                     <span className="flex size-9 items-center justify-center rounded-full border border-dashed border-ink-600"><Plus className="size-4" /></span>
                     <span className="w-full truncate text-center text-[10px]">{t("contacts.add_member")}</span>
@@ -1346,10 +1333,24 @@ export default function Contacts({ onCompose, onOpenMail }: {
                 <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_name")}</label>
                 <Input value={newListName} onChange={(e) => setNewListName(e.target.value)} placeholder={t("contacts.mail_group_name_ph")} className="text-xs" />
               </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.group_belongs")}</label>
+                <select
+                  value={newListGroup}
+                  onChange={(e) => setNewListGroup(e.target.value)}
+                  className="w-full rounded-lg border border-ink-700 bg-ink-950 px-2.5 py-2 text-xs text-ink-100 outline-none focus:border-accent-500 cursor-pointer"
+                >
+                  <option value="">{t("contacts.group_none")}</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.name}>{g.name}</option>
+                  ))}
+                </select>
+                <div className="mt-1 text-[10px] text-ink-500">{t("contacts.ph_group")}</div>
+              </div>
             </div>
             <div className="mt-6 flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setCreateListOpen(false)}>{t("common.cancel")}</Button>
-              <Button size="sm" onClick={() => void createMailList()} disabled={!newListAddr.trim()}>{t("common.confirm")}</Button>
+              <Button size="sm" onClick={() => void createMailList()}>{t("common.confirm")}</Button>
             </div>
           </div>
         </div>
@@ -1568,19 +1569,11 @@ export default function Contacts({ onCompose, onOpenMail }: {
         </div>
       )}
 
-      {/* ===== 添加成员弹窗 (群主/群员均可) ===== */}
+      {/* ===== 添加成员弹窗 (群主/群员均可,发送邀请卡片邮件) ===== */}
       {addMemberOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setAddMemberOpen(false)}>
           <div className="w-[400px] rounded-xl border border-ink-700 bg-ink-900 p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="mb-5 text-[15px] font-semibold text-ink-100">{t("contacts.add_member")}</div>
-            <div className="mb-4 flex gap-2 text-xs">
-              <button className={cn("rounded px-2 py-1", inviteMode === "email" ? "bg-accent-500 text-on-accent" : "bg-ink-800 text-ink-300")} onClick={() => setInviteMode("email")}>{t("contacts.invite_email")}</button>
-              <button className={cn("rounded px-2 py-1", inviteMode === "link" ? "bg-accent-500 text-on-accent" : "bg-ink-800 text-ink-300")} onClick={() => setInviteMode("link")}>{t("contacts.invite_link")}</button>
-            </div>
-            {inviteMode === "link" ? <>
-              <Button size="sm" onClick={() => void createInviteLink()}>{t("contacts.generate_link")}</Button>
-              {inviteUrl && <div className="mt-3 flex items-start gap-2 rounded bg-ink-850 p-2 text-xs text-ink-300"><span className="min-w-0 flex-1 break-all">{inviteUrl}</span><button className="shrink-0 rounded border border-ink-600 px-2 py-0.5 text-[10px] text-accent-400 hover:bg-ink-800 cursor-pointer" onClick={() => void copyText(inviteUrl)}>{t("common.copy")}</button></div>}
-            </> : <>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-ink-300">{t("contacts.member_addr")}</label>
               <div className="relative">
@@ -1613,10 +1606,10 @@ export default function Contacts({ onCompose, onOpenMail }: {
                 )}
               </div>
               <div className="mt-1 text-[10px] text-ink-500">{t("contacts.add_member_hint")}</div>
-            </div></>}
+            </div>
             <div className="mt-6 flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setAddMemberOpen(false)}>{t("common.cancel")}</Button>
-              {inviteMode === "email" && <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>}
+              <Button size="sm" onClick={() => void addMember()} disabled={!addMemberAddr.trim()}>{t("common.confirm")}</Button>
             </div>
           </div>
         </div>

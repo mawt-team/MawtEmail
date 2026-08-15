@@ -5,6 +5,7 @@ import {
   Folder, ChevronRight, X, CheckSquare, Square, FolderInput,
 } from "lucide-react";
 import { api, type CloudFile, type CloudFolder, type CloudUsage } from "@/api/client";
+import { apiBase } from "@/lib/server";
 import { Button, Input, EmptyState, ConfirmModal, toast, cn } from "@/components/ui";
 import { useAuthStore } from "@/store/auth";
 import { useI18n } from "@/i18n";
@@ -137,7 +138,7 @@ export default function CloudFiles({ onSendWith }: { onSendWith?: (files: CloudF
   async function download(f: CloudFile) {
     try {
       const token = useAuthStore.getState().token;
-      const resp = await fetch(`/api/v1/cloud-files/${f.id}/content`, {
+      const resp = await fetch(`${apiBase()}/cloud-files/${f.id}/content`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {

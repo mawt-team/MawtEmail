@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,6 +11,20 @@ import (
 	"github.com/mawt-dev/MawtEmail/internal/domain"
 	"github.com/mawt-dev/MawtEmail/internal/store"
 )
+
+// randText 生成 n 位随机小写字母数字串(邮件群地址自动生成用)。
+func randText(n int) string {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, n)
+	r := make([]byte, n)
+	if _, err := rand.Read(r); err != nil {
+		return ""
+	}
+	for i := range b {
+		b[i] = chars[int(r[i])%len(chars)]
+	}
+	return string(b)
+}
 
 // handleListMyMailLists 返回当前用户创建与加入的邮件群(通讯录「邮件群」)。
 func (s *Server) handleListMyMailLists(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +43,7 @@ func (s *Server) handleListMyMailLists(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCreateMyMailList 客户端创建邮件群:地址须在本人所在域,且不与用户/别名/邮件组冲突。
+// 地址支持只填前缀(自动拼 @本人所在域);留空则系统自动生成 group- 前缀。可选归属联系人分组(group_name)。
 func (s *Server) handleCreateMyMailList(w http.ResponseWriter, r *http.Request) {
 	u := s.currentUser(r)
 	if u == nil {
@@ -35,14 +51,45 @@ func (s *Server) handleCreateMyMailList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Address string `json:"address"`
-		Name    string `json:"name"`
+		Address   string `json:"address"`
+		Name      string `json:"name"`
+		GroupName string `json:"group_name"` // 归属联系人分组(选填;空=未分组)
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Address == "" {
-		writeErr(w, http.StatusBadRequest, "请提供群地址")
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体格式错误")
 		return
 	}
+	groupName := strings.TrimSpace(req.GroupName)
+	if len([]rune(groupName)) > 64 {
+		writeErr(w, http.StatusBadRequest, "分组名过长")
+		return
+	}
+	// 本人所在域(前缀自动拼接与地址校验用)
+	userEmail, err := s.store.GetUserEmail(r.Context(), u.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
+		return
+	}
+	ownDomain := userEmail[strings.LastIndex(userEmail, "@")+1:]
+	// 解析地址:支持仅前缀(自动拼 @本人所在域)或完整地址;留空自动生成
 	addr := strings.ToLower(strings.TrimSpace(req.Address))
+	if addr == "" {
+		// 自动生成 group-XXXX 前缀(XXXX=4 位随机小写字母数字),最多重试 5 次防撞库
+		generated := false
+		for i := 0; i < 5 && !generated; i++ {
+			cand := "group-" + randText(4)
+			addr = cand + "@" + ownDomain
+			if _, err := s.store.GetMailListByAddress(r.Context(), addr); err != nil {
+				generated = true
+			}
+		}
+		if !generated {
+			writeErr(w, http.StatusInternalServerError, "自动生成群地址失败,请稍后重试")
+			return
+		}
+	} else if !strings.Contains(addr, "@") {
+		addr = addr + "@" + ownDomain
+	}
 	if err := domain.ValidateAddress(addr); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -68,17 +115,13 @@ func (s *Server) handleCreateMyMailList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	userEmail, err := s.store.GetUserEmail(r.Context(), u.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "查询邮箱失败")
-		return
-	}
 	l, err := s.store.CreateMailList(r.Context(), u.ID, &store.MailList{
-		DomainID: d.ID,
-		Address:  addr,
-		OwnerID:  u.ID,
-		Name:     strings.TrimSpace(req.Name),
-		IsActive: true,
+		DomainID:  d.ID,
+		Address:   addr,
+		OwnerID:   u.ID,
+		Name:      strings.TrimSpace(req.Name),
+		GroupName: groupName,
+		IsActive:  true,
 	})
 	if err == store.ErrConflict {
 		writeErr(w, http.StatusConflict, "邮件群已存在")
