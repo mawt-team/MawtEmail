@@ -5,6 +5,17 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.0.27] - 2026-08-16
+
+### 新增
+- 外部邮箱支持同域本地关联:添加本服务器受管域名下的其他邮箱(如登录 admin@mawt.cc 添加 admin123@mawt.cc)时仅需邮箱与密码,由服务器本地校验该账号密码并直接读取其 Maildir 代收,不再要求配置 POP3/IMAP 服务器或依赖公网可达;添加弹窗输入同域邮箱时显示本地关联提示。
+- HTTP CORS 跨域放行:新增 CORS 中间件,默认放行安卓 App(Capacitor)打包来源(https://localhost / http://localhost / capacitor://localhost),可通过 http.cors_origins 配置或 MAWT_HTTP_CORS_ORIGINS 环境变量追加可信来源;App 内填写服务器地址登录不再被跨域拦截。
+- 安卓 App 支持构建注入默认服务器地址:构建时设 MAWT_APP_SERVER_URL(同步传入 VITE_APP_SERVER_URL)后,App 首次启动自动持久化默认地址,登录页自动回填无需手填;Capacitor 7 构建要求 JDK 21,文档同步更新。
+- 新增 1Panel 0.0.26 部署包(deploy/1panel/0.0.26/,含 data.yml、docker-compose.yml、init.sh)、DNS 检查脚本(scripts/dns-check.ps1)与源码打包脚本(scripts/package-src.ps1,自动从 CHANGELOG 读取版本号)。
+
+### 修复
+- 外部邮箱同域本地关联拉取按源邮件 new/cur 目录状态去重(拉取成功后源邮件移至已读目录),不再依赖 Message-ID,无 Message-ID 邮件也不会重复落库。
+
 ## [0.0.26] - 2026-08-15
 
 ### 新增
@@ -17,9 +28,6 @@
 ### 修复
 - 邮件群邀请卡片中的链接改为绝对 URL(优先 PublicURL,回退请求 Host 并识别反代 X-Forwarded-Proto)，不再生成相对路径导致收件人无法直接打开。
 - 管理端登录审计接口在存在未识别用户失败登录(user_id 为 NULL)时返回 500，改为可空扫描后正常返回。
-
-### 变更
-- 移除 GitHub Actions workflows(CI 与发布流水线)，仓库不再使用 GitHub 自动化构建；CI 由本地自检(scripts/go-check.ps1、前端 build+test)承担。README 同步移除 CI 徽章。
 
 ## [0.0.25] - 2026-08-15
 
