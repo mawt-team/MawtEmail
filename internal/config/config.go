@@ -74,6 +74,10 @@ type HTTPConfig struct {
 	AdminAddr string `yaml:"admin_addr"`
 	// TrustedProxies lists reverse-proxy CIDRs allowed to supply X-Forwarded-For.
 	TrustedProxies []string `yaml:"trusted_proxies"`
+	// CORSTrustedOrigins 允许跨域访问 API 的来源(仅安卓 App 等需要跨域的场景)。
+	// 默认已含 Capacitor 打包 App 的 https://localhost / http://localhost / capacitor://localhost,
+	// 自定义来源(如其他客户端)在此追加。
+	CORSTrustedOrigins []string `yaml:"cors_origins"`
 }
 
 // SMTPConfig 配置 SMTP 服务。
@@ -270,6 +274,9 @@ func (c *Config) applyEnv() {
 	set("HTTP_ADMIN_ADDR", func(v string) { c.HTTP.AdminAddr = v })
 	if v := os.Getenv("MAWT_HTTP_TRUSTED_PROXIES"); v != "" {
 		c.HTTP.TrustedProxies = splitList(v)
+	}
+	if v := os.Getenv("MAWT_HTTP_CORS_ORIGINS"); v != "" {
+		c.HTTP.CORSTrustedOrigins = splitList(v)
 	}
 	set("SMTP_INBOUND_ADDR", func(v string) { c.SMTP.InboundAddr = v })
 	set("SMTP_SUBMIT_ADDR", func(v string) { c.SMTP.SubmitAddr = v })

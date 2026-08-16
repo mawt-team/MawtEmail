@@ -15,10 +15,11 @@ import (
 )
 
 // ExternalAccount 是外部邮箱代收账号(密码以 AES-GCM 密文存储)。
+// LocalUserID>0 表示同域本地关联(provider 固定为 local),拉取直接读取该用户 Maildir。
 type ExternalAccount struct {
 	ID          int64      `json:"id"`
 	UserID      int64      `json:"-"`
-	Provider    string     `json:"provider"` // pop3 / imap
+	Provider    string     `json:"provider"` // pop3 / imap / local
 	Host        string     `json:"host"`
 	Port        int        `json:"port"`
 	UseTLS      bool       `json:"use_tls"`
@@ -26,6 +27,7 @@ type ExternalAccount struct {
 	PasswordEnc string     `json:"-"`
 	Enabled     bool       `json:"enabled"`
 	Folder      string     `json:"folder"`
+	LocalUserID int64      `json:"local_user_id,omitempty"` // 同域本地关联目标用户 ID(0=外部代收)
 	LastFetchAt *time.Time `json:"last_fetch_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -83,7 +85,7 @@ func DecryptPassword(secret, enc string) (string, error) {
 func (s *Store) ListExternalAccounts(ctx context.Context, userID int64) ([]ExternalAccount, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, provider, host, port, use_tls, username, password_enc,
-		       enabled, folder, last_fetch_at, last_error, created_at
+		       enabled, folder, COALESCE(local_user_id, 0), last_fetch_at, last_error, created_at
 		FROM external_accounts WHERE user_id = $1 AND NOT is_deleted ORDER BY id`, userID)
 	if err != nil {
 		return nil, err
@@ -94,7 +96,7 @@ func (s *Store) ListExternalAccounts(ctx context.Context, userID int64) ([]Exter
 	for rows.Next() {
 		var a ExternalAccount
 		if err := rows.Scan(&a.ID, &a.UserID, &a.Provider, &a.Host, &a.Port, &a.UseTLS,
-			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LastFetchAt, &a.LastError, &a.CreatedAt); err != nil {
+			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LocalUserID, &a.LastFetchAt, &a.LastError, &a.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -106,14 +108,14 @@ func (s *Store) ListExternalAccounts(ctx context.Context, userID int64) ([]Exter
 func (s *Store) CreateExternalAccount(ctx context.Context, actor int64, a *ExternalAccount) (*ExternalAccount, error) {
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO external_accounts (user_id, provider, host, port, use_tls, username, password_enc,
-		                               enabled, folder, created_by, updated_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		                               enabled, folder, local_user_id, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, 0), $11, $11)
 		RETURNING id, user_id, provider, host, port, use_tls, username, password_enc,
-		          enabled, folder, last_fetch_at, last_error, created_at`,
+		          enabled, folder, COALESCE(local_user_id, 0), last_fetch_at, last_error, created_at`,
 		a.UserID, a.Provider, a.Host, a.Port, a.UseTLS, a.Username, a.PasswordEnc,
-		a.Enabled, a.Folder, actor).
+		a.Enabled, a.Folder, a.LocalUserID, actor).
 		Scan(&a.ID, &a.UserID, &a.Provider, &a.Host, &a.Port, &a.UseTLS,
-			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LastFetchAt, &a.LastError, &a.CreatedAt)
+			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LocalUserID, &a.LastFetchAt, &a.LastError, &a.CreatedAt)
 	if err != nil {
 		return nil, translateErr(err)
 	}
@@ -128,6 +130,10 @@ func (s *Store) UpdateExternalAccount(ctx context.Context, actor, userID, id int
 	if a.PasswordEnc != "" {
 		args = append(args, a.PasswordEnc)
 		sets += `, password_enc = $` + itoa(len(args))
+	}
+	if a.LocalUserID > 0 {
+		args = append(args, a.LocalUserID)
+		sets += `, local_user_id = $` + itoa(len(args))
 	}
 	res, err := s.pool.Exec(ctx, `
 		UPDATE external_accounts SET `+sets+`
@@ -160,7 +166,7 @@ func (s *Store) DeleteExternalAccount(ctx context.Context, actor, userID, id int
 func (s *Store) ListExternalAccountsForFetch(ctx context.Context) ([]ExternalAccount, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, user_id, provider, host, port, use_tls, username, password_enc,
-		       enabled, folder, last_fetch_at, last_error, created_at
+		       enabled, folder, COALESCE(local_user_id, 0), last_fetch_at, last_error, created_at
 		FROM external_accounts
 		WHERE enabled AND NOT is_deleted ORDER BY id`)
 	if err != nil {
@@ -172,7 +178,7 @@ func (s *Store) ListExternalAccountsForFetch(ctx context.Context) ([]ExternalAcc
 	for rows.Next() {
 		var a ExternalAccount
 		if err := rows.Scan(&a.ID, &a.UserID, &a.Provider, &a.Host, &a.Port, &a.UseTLS,
-			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LastFetchAt, &a.LastError, &a.CreatedAt); err != nil {
+			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LocalUserID, &a.LastFetchAt, &a.LastError, &a.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -233,10 +239,10 @@ func (s *Store) GetExternalAccount(ctx context.Context, userID, id int64) (*Exte
 	var a ExternalAccount
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, user_id, provider, host, port, use_tls, username, password_enc,
-		       enabled, folder, last_fetch_at, last_error, created_at
+		       enabled, folder, COALESCE(local_user_id, 0), last_fetch_at, last_error, created_at
 		FROM external_accounts WHERE id = $1 AND user_id = $2 AND NOT is_deleted`, id, userID).
 		Scan(&a.ID, &a.UserID, &a.Provider, &a.Host, &a.Port, &a.UseTLS,
-			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LastFetchAt, &a.LastError, &a.CreatedAt)
+			&a.Username, &a.PasswordEnc, &a.Enabled, &a.Folder, &a.LocalUserID, &a.LastFetchAt, &a.LastError, &a.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

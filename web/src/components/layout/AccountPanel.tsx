@@ -210,6 +210,14 @@ export default function AccountPanel({
   const [showPass, setShowPass] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
+  // 本服务器受管域名(同域邮箱直接本地关联,无需 POP3/IMAP 外网配置)
+  const [localDomains, setLocalDomains] = useState<string[]>([]);
+  useEffect(() => {
+    api
+      .get<{ local_domains?: string[] }>("/server-settings")
+      .then((s) => setLocalDomains(s?.local_domains ?? []))
+      .catch(() => {});
+  }, []);
   // 新建/重命名文件夹弹窗:仅标题栏可拖动 + 四边四角可缩放
   const folderDlg = useDragResize({ minW: 280, minH: 160 });
   // 修改备注名弹窗(同文件夹弹窗样式:标题栏拖动 + 四边四角缩放)
@@ -922,6 +930,17 @@ export default function AccountPanel({
                     <span className="text-[10px] text-ink-500">{host}</span>
                   </div>
                 ) : null;
+              })()}
+              {/* 同域邮箱提示:本服务器受管域名直接本地关联,无需 POP3/IMAP 外网配置(表单保留,供外域邮箱使用) */}
+              {(() => {
+                const at = addEmail.lastIndexOf("@");
+                const domain = at > 0 ? addEmail.slice(at + 1).toLowerCase() : "";
+                if (!domain || !localDomains.some((d) => d.toLowerCase() === domain)) return null;
+                return (
+                  <div className="mb-3 rounded-md border border-accent-500/30 bg-accent-500/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-accent-300">
+                    {t("addacct.local_hint").replace("{domain}", domain)}
+                  </div>
+                );
               })()}
               <div className="space-y-2.5">
                 <Input

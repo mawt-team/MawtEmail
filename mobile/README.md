@@ -3,9 +3,15 @@
 用 [Capacitor](https://capacitorjs.com/) 把 `web/` 的 Webmail 客户端封装成安卓 APK。
 
 - 默认:Webmail 构建产物直接打进 APK,离线可用,服务器地址在 App 内登录时填写
-- 可选:构建时设 `MAWT_APP_SERVER_URL=https://mail.example.com`,APK 打开即加载线上地址
+- 可选:构建时设 `MAWT_APP_SERVER_URL=https://mail.example.com`,APK 打开即加载线上地址;
+  该地址也会作为默认值注入打包资源,App 首次启动自动持久化到本地缓存,登录页自动回显,
+  无需手动填写(填写的地址同样会记住,下次打开不用重填)
 
-## 本地构建(Windows,需 Android Studio + JDK 17)
+## 本地构建(Windows,需 Android Studio + JDK 21)
+
+> 注意:Capacitor 7 要求 **JDK 21**(JDK 17 会报 `无效的源发行版:21`)。
+> 安卓 App 页面 origin 是 `https://localhost`,请求线上服务器属于跨域,
+> 服务器需开启 CORS(后端已内置支持,默认放行 App 的 localhost 来源)。
 
 ```powershell
 cd web; npm run build          # 1. 构建 Webmail
@@ -29,10 +35,13 @@ APK 打包资源没有 `/api` 代理,首次登录前请在登录页顶部的「�
 `Unexpected token '<', "<!doctype "... is not valid JSON`(请求打到了本地资源返回 HTML)。
 设置 `MAWT_APP_SERVER_URL` 构建的 APK 会自动带上该地址,无需用户填写。
 
-指向线上服务的发布包:
+指向线上服务的发布包(同时注入默认服务器地址,App 首次启动自动填入并持久化):
 
 ```powershell
 $env:MAWT_APP_SERVER_URL="https://mail.example.com"
+cd ..\web
+$env:VITE_APP_SERVER_URL=$env:MAWT_APP_SERVER_URL; npm run build   # 重新构建 Webmail(注入默认地址)
+cd ..\mobile
 npx cap sync android
 cd android; .\gradlew assembleRelease
 ```

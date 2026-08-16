@@ -176,7 +176,7 @@ func (s *Server) AdminHandler() http.Handler {
 	// 管理端 SPA 静态资源(未知路径回退 index.html)
 	mux.Handle("/", spaHandler(web.AdminFS))
 
-	return logMiddleware(s.logger, mux)
+	return s.corsMiddleware(logMiddleware(s.logger, mux))
 }
 
 // routes 装配 HTTP 路由。
@@ -236,7 +236,7 @@ func (s *Server) routes() http.Handler {
 	// Webmail 静态资源(SPA,未知路径回退 index.html)
 	mux.Handle("/", spaHandler(web.FS))
 
-	return logMiddleware(s.logger, mux)
+	return s.corsMiddleware(logMiddleware(s.logger, mux))
 }
 
 // spaHandler 服务前端静态资源,非文件路径回退到 index.html(React Router 前端路由)。

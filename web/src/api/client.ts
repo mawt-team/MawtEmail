@@ -198,6 +198,7 @@ export interface ExternalAccount {
   username: string;
   enabled: boolean;
   folder: string;
+  is_local?: boolean; // 同域本地关联(直接读本服务器 Maildir,无需外网配置)
   last_fetch_at?: string;
   last_error?: string;
 }
@@ -429,6 +430,7 @@ export interface ServerSettings {
   smtp: ServerProtocolSettings;
   imap_enabled: boolean; // 用户是否开启 IMAP 访问
   pop3_enabled: boolean; // 用户是否开启 POP3 访问
+  local_domains: string[]; // 本服务器受管域名(同域邮箱本地关联识别用)
 }
 
 // ---- 邮件群(客户端通讯录创建/加入,底层 mail_lists) ----

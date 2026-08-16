@@ -35,13 +35,15 @@ var SpamHook func(ctx context.Context, data []byte) bool
 type Account struct {
 	ID       int64
 	UserID   int64
-	Provider string // pop3 / imap
+	Provider string // pop3 / imap / local(同域本地关联)
 	Host     string
 	Port     int
 	UseTLS   bool
 	Username string
 	Password string
 	Folder   string
+	// LocalUserID>0 时为本服务器同域关联:直接读取该用户 Maildir,不走网络。
+	LocalUserID int64
 	// InsecureSkipVerify 为 true 时跳过 TLS 证书校验(自签名证书环境用,默认校验证书)。
 	InsecureSkipVerify bool
 	MaxMessageBytes    int64
@@ -227,6 +229,10 @@ func SaveMail(ctx context.Context, st *store.Store, ms *storage.Storage, userID 
 
 // FetchOne 拉取一个外部账号的新邮件,返回新增数量。
 func FetchOne(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	// 同域本地关联:直接读目标用户 Maildir,不走网络。
+	if acc.LocalUserID > 0 {
+		return fetchLocal(ctx, st, ms, acc, logger)
+	}
 	switch acc.Provider {
 	case "pop3":
 		return fetchPOP3(ctx, st, ms, acc, logger)
@@ -235,6 +241,73 @@ func FetchOne(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Ac
 	default:
 		return 0, fmt.Errorf("不支持的协议: %s", acc.Provider)
 	}
+}
+
+// fetchLocal 同域本地关联拉取:列出目标本地用户 Maildir 中 new/ 目录的消息,
+// 逐封读取并落入当前用户名下,成功后把源邮件移到 cur/ 完成去重
+// (与外部代收拉取后标记源已读语义一致,不依赖 Message-ID)。
+func fetchLocal(ctx context.Context, st *store.Store, ms *storage.Storage, acc *Account, logger *slog.Logger) (int, error) {
+	if acc.LocalUserID <= 0 {
+		return 0, errors.New("本地关联账号缺少目标用户")
+	}
+	u, err := st.GetUserByID(ctx, acc.LocalUserID)
+	if err != nil {
+		return 0, fmt.Errorf("本地关联目标用户不存在: %w", err)
+	}
+	if !u.IsActive {
+		return 0, errors.New("本地关联目标用户未激活")
+	}
+	d, err := st.GetDomainByID(ctx, u.DomainID)
+	if err != nil {
+		return 0, err
+	}
+	names, err := ms.ListMessages(d.Name, u.LocalPart)
+	if err != nil {
+		return 0, err
+	}
+	added := 0
+	for _, rel := range names {
+		if ctx.Err() != nil {
+			break
+		}
+		// 只处理 new/ 目录的源邮件:cur/ 表示已同步过,跳过天然去重
+		if !strings.HasPrefix(rel, "new/") {
+			continue
+		}
+		raw, err := ms.GetMessage(d.Name, u.LocalPart, rel)
+		if err != nil {
+			logger.Warn("本地关联读取邮件失败", "account", acc.ID, "rel", rel, "error", err)
+			continue
+		}
+		if int64(len(raw)) > maxMessageBytes(acc) {
+			logger.Warn("本地关联邮件超过大小限制", "account", acc.ID, "size", len(raw))
+			continue
+		}
+		virus, scanErr := scanFetchedMessage(ctx, acc, raw)
+		if virus != "" {
+			logger.Warn("本地关联邮件被病毒扫描拦截", "account", acc.ID, "virus", virus)
+			continue
+		}
+		if scanErr != nil {
+			logger.Warn("本地关联邮件病毒扫描失败", "account", acc.ID, "error", scanErr)
+			if acc.AntivirusFailClosed {
+				return added, fmt.Errorf("病毒扫描服务不可用: %w", scanErr)
+			}
+		}
+		ok, err := SaveMail(ctx, st, ms, acc.UserID, acc.Folder, raw, acc.ID)
+		if err != nil {
+			logger.Warn("本地关联落库失败", "account", acc.ID, "error", err)
+			continue
+		}
+		if ok {
+			added++
+			// 复制成功后才把源邮件移到 cur/,避免拉取失败反复重试
+			if err := ms.MoveToCur(d.Name, u.LocalPart, strings.TrimPrefix(rel, "new/")); err != nil {
+				logger.Warn("本地关联源邮件移至 cur 失败", "account", acc.ID, "rel", rel, "error", err)
+			}
+		}
+	}
+	return added, nil
 }
 
 // VerifyAccount connects to an external mailbox and verifies its credentials

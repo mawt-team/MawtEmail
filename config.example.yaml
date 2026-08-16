@@ -6,6 +6,7 @@ http:
   health_addr: ":52101" # 健康检查监听地址
   admin_addr: "127.0.0.1:52102"  # 管理端默认仅本机反向代理可访问; 留空禁用
   trusted_proxies: ["127.0.0.1/32", "::1/128"] # 仅这些代理可提供 X-Forwarded-For
+  # cors_origins: ["https://app.example.com"] # 额外允许跨域访问 API 的来源(安卓 App 的 localhost 已默认放行)
 
 smtp:
   inbound_addr: ":25"   # MX 收信监听地址(标准端口 25)

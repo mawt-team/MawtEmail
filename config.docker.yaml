@@ -5,6 +5,7 @@ http:
   health_addr: ":52101"
   admin_addr: ":52102"
   trusted_proxies: []
+  # cors_origins: [] # 额外允许跨域访问 API 的来源(安卓 App 的 localhost 已默认放行)
 smtp:
   inbound_addr: ":25"
   submit_addr: ":587"

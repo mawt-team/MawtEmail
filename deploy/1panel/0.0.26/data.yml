@@ -1,0 +1,171 @@
+additionalProperties:
+    formFields:
+        - default: example.com
+          edit: true
+          envKey: MAWT_DOMAIN
+          labelEn: Mail domain
+          labelZh: 邮件域名
+          required: true
+          rule: paramRequired
+          type: text
+        - default: mail.example.com
+          edit: true
+          envKey: MAWT_SMTP_HOSTNAME
+          labelEn: SMTP hostname
+          labelZh: SMTP 主机名
+          required: true
+          rule: paramRequired
+          type: text
+        - default: https://mail.example.com
+          edit: true
+          envKey: MAWT_PUBLIC_URL
+          labelEn: Webmail URL
+          labelZh: Webmail 访问地址
+          required: true
+          rule: paramExtUrl
+          type: text
+        - default: 25
+          edit: true
+          envKey: PANEL_APP_PORT_SMTP
+          labelEn: SMTP inbound port
+          labelZh: SMTP 收信端口(MX)
+          required: true
+          rule: paramPort
+          type: number
+        - default: 465
+          edit: true
+          envKey: PANEL_APP_PORT_SMTPS
+          labelEn: SMTPS port
+          labelZh: SMTPS 提交端口
+          required: true
+          rule: paramPort
+          type: number
+        - default: 587
+          edit: true
+          envKey: PANEL_APP_PORT_SUBMIT
+          labelEn: SMTP submission port
+          labelZh: SMTP 提交端口(STARTTLS)
+          required: true
+          rule: paramPort
+          type: number
+        - default: 993
+          edit: true
+          envKey: PANEL_APP_PORT_IMAPS
+          labelEn: IMAPS port
+          labelZh: IMAPS 收信端口(隐式 TLS)
+          required: true
+          rule: paramPort
+          type: number
+        - default: 110
+          edit: true
+          envKey: PANEL_APP_PORT_POP3
+          labelEn: POP3 port
+          labelZh: POP3 收信端口(STLS)
+          required: true
+          rule: paramPort
+          type: number
+        - default: 52100
+          edit: true
+          envKey: PANEL_APP_PORT_HTTP
+          labelEn: Webmail port
+          labelZh: Webmail 端口
+          required: true
+          rule: paramPort
+          type: number
+        - default: 52101
+          edit: true
+          envKey: PANEL_APP_PORT_HEALTH
+          labelEn: Health check port
+          labelZh: 健康检查端口
+          required: true
+          rule: paramPort
+          type: number
+        - default: 52102
+          edit: true
+          envKey: PANEL_APP_PORT_ADMIN
+          labelEn: Admin console port
+          labelZh: 管理端控制台端口
+          required: true
+          rule: paramPort
+          type: number
+        - default: ""
+          edit: true
+          random: true
+          envKey: POSTGRES_PASSWORD
+          labelEn: Database password
+          labelZh: 数据库密码
+          required: true
+          type: password
+        - default: ""
+          edit: true
+          random: true
+          envKey: MAWT_JWT_SECRET
+          labelEn: JWT secret
+          labelZh: JWT 签名密钥
+          required: true
+          rule: paramRequired
+          type: password
+        - default: mawtemail
+          edit: true
+          envKey: MAWT_DKIM_SELECTOR
+          labelEn: DKIM selector
+          labelZh: DKIM 选择器
+          required: true
+          rule: paramCommon
+          type: text
+        - default: Asia/Shanghai
+          edit: true
+          envKey: TZ
+          labelEn: Timezone
+          labelZh: 时区
+          required: false
+          type: text
+        - default: 172.16.0.0/12
+          edit: true
+          envKey: MAWT_HTTP_TRUSTED_PROXIES
+          labelEn: Trusted reverse proxy CIDRs
+          labelZh: 可信反向代理 CIDR
+          required: false
+          type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTISPAM_ENABLED
+          labelEn: Enable antispam policy
+          labelZh: 启用反垃圾策略
+          required: true
+          type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTISPAM_GREYLIST
+          labelEn: Enable SMTP greylisting
+          labelZh: 启用 SMTP 灰名单
+          required: true
+          type: text
+        - default: 300
+          edit: true
+          envKey: MAWT_ANTISPAM_GREYLIST_TTL
+          labelEn: Greylist delay seconds
+          labelZh: 灰名单等待秒数
+          required: true
+          type: number
+        - default: ""
+          edit: true
+          envKey: MAWT_ANTISPAM_DNSBL
+          labelEn: DNSBL domains (comma-separated)
+          labelZh: DNSBL 域名(逗号分隔)
+          required: false
+          type: text
+        - default: "true"
+          edit: true
+          envKey: MAWT_ANTIVIRUS_ENABLED
+          labelEn: Enable ClamAV scanning
+          labelZh: 启用 ClamAV 病毒扫描
+          required: true
+          type: text
+        - default: "false"
+          edit: true
+          envKey: MAWT_ANTIVIRUS_FAIL_CLOSED
+          labelEn: Reject temporarily when scanner fails
+          labelZh: 扫描异常时临时拒收
+          required: true
+          type: text

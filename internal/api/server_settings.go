@@ -45,6 +45,8 @@ type serverSettingsView struct {
 	// 用户层协议开关(可由用户自行关闭对应协议客户端访问)
 	ImapEnabled bool `json:"imap_enabled"` // 用户是否开启 IMAP 访问
 	Pop3Enabled bool `json:"pop3_enabled"` // 用户是否开启 POP3 访问
+	// LocalDomains 为本服务器受管域名(添加邮箱时识别同域邮箱,直接本地关联无需外网配置)
+	LocalDomains []string `json:"local_domains"`
 }
 
 type protocolSettings struct {
@@ -76,6 +78,13 @@ func (s *Server) handleServerSettings(w http.ResponseWriter, r *http.Request) {
 		// 用户层开关默认全开：无偏好记录时回弹 true
 		ImapEnabled: true,
 		Pop3Enabled: true,
+	}
+	// 本服务器受管域名(同域邮箱本地关联识别用)
+	if domains, err := s.store.ListDomains(r.Context()); err == nil {
+		view.LocalDomains = make([]string, 0, len(domains))
+		for _, d := range domains {
+			view.LocalDomains = append(view.LocalDomains, d.Name)
+		}
 	}
 	// 有 JWT 时读取用户个人设置
 	if uid := currentUserID(r); uid > 0 {

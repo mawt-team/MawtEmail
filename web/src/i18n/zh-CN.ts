@@ -463,6 +463,7 @@ export const zhCN: Record<string, string> = {
   "addacct.verify_add": "验证并添加",
   "addacct.verifying": "正在验证...",
   "addacct.verified_added": "账户验证成功，已添加并开始同步",
+  "addacct.local_hint": "检测到 {domain} 为本服务器邮箱，将直接关联，无需填写 POP3/IMAP 配置（请填写该邮箱自己的密码）",
   "addacct.forgot_netease": "找回网易邮箱密码:",
   "addacct.forgot_netease_enterprise": "找回网易企业邮箱密码，请",
   "addacct.forgot_link": "点此链接",

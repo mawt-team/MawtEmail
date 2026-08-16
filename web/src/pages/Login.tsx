@@ -9,7 +9,7 @@ import { useBrand } from "@/store/brand";
 import { Button, Input, PasswordInput, Spinner, toast } from "@/components/ui";
 import CaptchaField from "@/components/CaptchaField";
 import { getDeviceID } from "@/lib/device";
-import { isApp, getServerURL, setServerURL } from "@/lib/server";
+import { isApp, getServerURL, setServerURL, initServerURL } from "@/lib/server";
 import { useI18n } from "@/i18n";
 
 interface LoginResp {
@@ -64,6 +64,11 @@ export default function Login() {
   // 安卓 App(Capacitor)内的服务器地址配置
   const [appServer, setAppServer] = useState(getServerURL());
   const appMode = isApp();
+
+  // App 首次启动:把构建注入的默认服务器地址持久化到本地缓存(登录页自动回显)
+  useEffect(() => {
+    initServerURL();
+  }, []);
 
   // App 内必须配置服务器地址,否则 API 请求会打到本地打包资源返回 HTML(JSON 解析失败)
   function ensureServer(): boolean {

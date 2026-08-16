@@ -9,7 +9,7 @@
 将仓库根目录上传到服务器后,在仓库根目录执行:
 
 ```bash
-docker build -t mawtemail:0.1.0 .
+docker build -t mawtemail:0.0.26 .
 ```
 
 ### 2. 开放端口
@@ -35,7 +35,7 @@ docker build -t mawtemail:0.1.0 .
 ## 二、安装(1Panel 本地商店)
 
 1. 将本目录(1panel 应用包)上传到服务器的 `/opt/1panel/resource/apps/local` 下,
-   目录结构保持为 `local/mawtemail/{logo.png, data.yml, README.md, 0.1.0/}`。
+   目录结构保持为 `local/mawtemail/{logo.png, data.yml, README.md, 0.0.26/}`。
 2. 1Panel → 应用商店 → 右上角「更新应用列表」,即可看到 MawtEmail。
 3. 点击安装:填写邮件域名、SMTP 主机名、Webmail 公网地址;数据库密码与 JWT 密钥已自动随机生成,可保持默认。
 4. 安装完成后,初始化脚本的输出中有 DKIM 的 DNS TXT 记录

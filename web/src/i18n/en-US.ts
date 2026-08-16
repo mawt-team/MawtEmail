@@ -455,6 +455,7 @@ export const enUS: Record<string, string> = {
   "addacct.verify_add": "Verify and add",
   "addacct.verifying": "Verifying...",
   "addacct.verified_added": "Account verified and added. Sync started.",
+  "addacct.local_hint": "{domain} is a mailbox on this server and will be linked directly. No POP3/IMAP settings required (use this mailbox's own password)",
   "addacct.forgot_netease": "Recover NetEase mail password:",
   "addacct.forgot_netease_enterprise": "To recover NetEase enterprise mail password, ",
   "addacct.forgot_link": "click here",
